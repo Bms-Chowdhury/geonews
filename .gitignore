@@ -1,0 +1,16 @@
+node_modules/
+build/
+dist/
+coverage/
+.DS_Store
+*.log
+.env*
+!.env.example
+.wrangler/
+*.pem
+*.key
+*.cert
+*.crt
+.vscode/
+.idea/
+.env

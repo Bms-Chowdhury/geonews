@@ -1,0 +1,39 @@
+name: Security CI Audit & Verification
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+    branches: [main, master]
+
+jobs:
+  security-verification:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Codebase
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js Runtime
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: 'npm'
+
+      - name: Install Dependencies
+        run: npm ci
+
+      - name: TypeScript Lint (Client SPA)
+        run: npm run lint
+
+      - name: TypeScript Lint (Edge Functions)
+        run: npx tsc -p functions/tsconfig.json
+
+      - name: Verify Security Controls & Sanitization
+        run: npm test
+
+      - name: Verify Security Check Suite
+        run: npm run security:check
+
+      - name: Build Application
+        run: npm run build

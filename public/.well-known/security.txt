@@ -1,0 +1,9 @@
+# The GeoPacts - Security Vulnerability Disclosure Policy
+# RFC 9116 Specification
+Contact: mailto:security@thegeopacts.com
+Contact: https://geopacts.com/contact
+Expires: 2027-12-31T23:59:59.000Z
+Preferred-Languages: en, bn
+Canonical: https://geopacts.com/.well-known/security.txt
+Policy: https://geopacts.com/editorial-policy
+Acknowledgments: https://geopacts.com/about
