@@ -617,6 +617,24 @@ export default function App() {
           }
         }
 
+        // If the matched post came from the list projection (no body),
+        // load the full article detail — same as handleOpenArticle does.
+        // Without this, direct /article/<slug> links render excerpt-only.
+        if (matched && (!matched.content || matched.content === matched.excerpt) && isSupabaseConfigured()) {
+          try {
+            const fetchedResult = await fetchArticleByIdOrSlugFromSupabase(slug);
+            if (fetchedResult.success && fetchedResult.data) {
+              const fetchedPost = fetchedResult.data;
+              matched = fetchedPost;
+              if (isMounted) {
+                setPosts((prev) => [fetchedPost, ...prev.filter((p) => p.id !== fetchedPost.id)]);
+              }
+            }
+          } catch (err) {
+            console.error('Error fetching full article detail for route:', err);
+          }
+        }
+
         if (!isMounted) return;
         setIsLoadingArticleRoute(false);
 
@@ -1317,4 +1335,5 @@ export default function App() {
     </div>
   );
 }
+
 
