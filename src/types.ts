@@ -248,3 +248,9 @@ export interface AdSettings {
   adsterra?: AdsterraSettings;
   slots: Record<AdSlotType, AdSlotConfig>;
 }
+
+export interface SiteSettings {
+  brandName: string;
+  tagline: string;
+  logoUrl: string;
+}
