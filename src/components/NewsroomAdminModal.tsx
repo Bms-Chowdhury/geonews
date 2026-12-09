@@ -22,6 +22,7 @@ import {
   Lock,
   Unlock,
   Sliders,
+  Settings,
   Send,
   Calendar,
   AlertCircle,
@@ -54,7 +55,7 @@ import {
   FileJson,
   HardDriveDownload
 } from 'lucide-react';
-import { Post, AppUser, UserRole, PermissionKey, AuditLog, MediaItem, Category, Language, AdSettings, AdSlotType } from '../types';
+import { Post, AppUser, UserRole, PermissionKey, AuditLog, MediaItem, Category, Language, AdSettings, SiteSettings, AdSlotType } from '../types';
 import { 
   loadAdAnalytics, 
   resetAdAnalytics, 
@@ -83,6 +84,8 @@ import { getClientSiteUrl } from '../utils/siteUrl';
 import { validateAdSnippet } from '../lib/allowlist';
 import { 
   saveAdSettings, 
+  getCachedSiteSettings,
+  saveSiteSettings,
   signInWithSupabase, 
   signOutSupabase, 
   isSupabaseConfigured,
@@ -150,6 +153,8 @@ interface NewsroomAdminModalProps {
   onArticleDeleted?: (deletedId: string) => void;
   adSettings?: AdSettings;
   onUpdateAdSettings?: (newSettings: AdSettings) => void;
+  siteSettings?: SiteSettings;
+  onUpdateSiteSettings?: (newSettings: SiteSettings) => void;
 }
 
 export const NewsroomAdminModal: React.FC<NewsroomAdminModalProps> = ({
@@ -166,9 +171,11 @@ export const NewsroomAdminModal: React.FC<NewsroomAdminModalProps> = ({
   onArticleUpdated,
   onArticleDeleted,
   adSettings,
-  onUpdateAdSettings
+  onUpdateAdSettings,
+  siteSettings,
+  onUpdateSiteSettings
 }) => {
-  const [activeTab, setActiveTab] = useState<'dashboard' | 'articles' | 'media' | 'taxonomy' | 'users' | 'roles' | 'audit' | 'tests' | 'ads' | 'stealth' | 'sitemaps' | 'backup'>('dashboard');
+  const [activeTab, setActiveTab] = useState<'dashboard' | 'articles' | 'media' | 'taxonomy' | 'users' | 'roles' | 'audit' | 'tests' | 'ads' | 'settings' | 'stealth' | 'sitemaps' | 'backup'>('dashboard');
   const [articlesList, setArticlesList] = useState<Post[]>([]);
   const [usersList, setUsersList] = useState<AppUser[]>([]);
   const [mediaList, setMediaList] = useState<MediaItem[]>([]);
@@ -190,6 +197,61 @@ export const NewsroomAdminModal: React.FC<NewsroomAdminModalProps> = ({
   // Sitemaps & Google News XML Generation State
   const [sitemapSubTab, setSitemapSubTab] = useState<'standard' | 'news' | 'robots'>('standard');
   const [copiedSitemapXml, setCopiedSitemapXml] = useState(false);
+
+  // Site Settings (Title & Logo) State
+  const [siteForm, setSiteForm] = useState<SiteSettings>({ brandName: 'The GeoPacts', tagline: 'Modern Global News & Geopolitics Journal', logoUrl: '' });
+  const [isSavingSiteSettings, setIsSavingSiteSettings] = useState(false);
+  const [isUploadingSiteLogo, setIsUploadingSiteLogo] = useState(false);
+  const [siteSettingsMsg, setSiteSettingsMsg] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+
+  // Keep the settings form in sync with the loaded site settings
+  useEffect(() => {
+    if (siteSettings) setSiteForm(siteSettings);
+  }, [siteSettings]);
+
+  const handleSaveSiteSettings = async () => {
+    const brandName = siteForm.brandName.trim();
+    if (!brandName) {
+      setSiteSettingsMsg({ type: 'error', text: language === 'bn' ? 'সাইটের টাইটেল খালি রাখা যাবে না।' : 'Site title cannot be empty.' });
+      return;
+    }
+    setIsSavingSiteSettings(true);
+    setSiteSettingsMsg(null);
+    const payload: SiteSettings = { brandName, tagline: siteForm.tagline.trim(), logoUrl: siteForm.logoUrl.trim() };
+    const res = await saveSiteSettings(payload);
+    setIsSavingSiteSettings(false);
+    if (!res.success) {
+      setSiteSettingsMsg({ type: 'error', text: res.error || (language === 'bn' ? 'সেভ করা যায়নি।' : 'Could not save site settings.') });
+      return;
+    }
+    onUpdateSiteSettings?.(res.data || payload);
+    setSiteSettingsMsg({ type: 'success', text: language === 'bn' ? 'সাইটের টাইটেল ও লোগো সেভ হয়েছে।' : 'Site title and logo saved.' });
+  };
+
+  const handleSiteLogoUpload = async (file: File) => {
+    if (!file) return;
+    setIsUploadingSiteLogo(true);
+    setSiteSettingsMsg(null);
+    try {
+      const optimized = await optimizeImage(file, { maxWidth: 512, quality: 0.85 });
+      const ext = (optimized.filename.split('.').pop() || 'webp').toLowerCase();
+      const storagePath = `site-assets/logo-${Date.now()}.${ext}`;
+      const up = await uploadImageToSupabaseStorage(optimized.file, storagePath, {
+        filename: optimized.filename,
+        altText: 'Site logo',
+        mimeType: optimized.mimeType,
+        sizeBytes: optimized.compressedSize,
+        originalSize: optimized.originalSize
+      });
+      if (!up.success || !up.publicUrl) throw new Error(up.error || 'Logo upload failed.');
+      setSiteForm((prev) => ({ ...prev, logoUrl: up.publicUrl }));
+      setSiteSettingsMsg({ type: 'success', text: language === 'bn' ? 'লোগো আপলোড হয়েছে — সেভ করলে সাইটে দেখাবে।' : 'Logo uploaded — save to apply it on the site.' });
+    } catch (err: any) {
+      setSiteSettingsMsg({ type: 'error', text: err?.message || (language === 'bn' ? 'লোগো আপলোড করা যায়নি।' : 'Logo upload failed.') });
+    } finally {
+      setIsUploadingSiteLogo(false);
+    }
+  };
 
   const liveSitemapXml = useMemo(() => {
     return generateSitemapXml(articlesList, categoriesList);
@@ -1936,6 +1998,25 @@ export const NewsroomAdminModal: React.FC<NewsroomAdminModalProps> = ({
                 </button>
               </>
             )}
+
+            {/* SITE SETTINGS */}
+            <div className="pt-3 pb-1 px-2">
+              <span className="text-[10px] font-black uppercase tracking-wider text-slate-400 dark:text-slate-500">
+                {language === 'bn' ? 'সাইট সেটিংস' : 'Site Settings'}
+              </span>
+            </div>
+
+            <button
+              onClick={() => setActiveTab('settings')}
+              className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs font-bold transition-colors ${
+                activeTab === 'settings'
+                  ? 'bg-slate-900 text-white shadow-sm'
+                  : 'text-slate-600 dark:text-slate-400 hover:bg-slate-200 dark:hover:bg-slate-800'
+              }`}
+            >
+              <Settings className="w-4 h-4" />
+              <span>{language === 'bn' ? 'টাইটেল ও লোগো' : 'Title & Logo'}</span>
+            </button>
 
             {/* SECURITY TESTS & VERIFICATION MATRIX */}
             <div className="pt-3 pb-1 px-2">
@@ -5556,6 +5637,132 @@ ON CONFLICT (id) DO UPDATE SET role = EXCLUDED.role;`}
               );
             })()}
 
+            {/* 9b. SITE SETTINGS — TITLE & LOGO */}
+            {activeTab === 'settings' && (
+              <div className="space-y-6">
+                {/* Header Card */}
+                <div className="bg-slate-900 text-white rounded-2xl p-5 sm:p-6 border border-slate-800 shadow-xl relative overflow-hidden">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 relative z-10">
+                    <div className="flex items-center gap-3.5">
+                      <div className="w-12 h-12 rounded-xl bg-slate-600/20 border border-slate-500/30 flex items-center justify-center text-slate-300 shrink-0">
+                        <Settings className="w-6 h-6" />
+                      </div>
+                      <div>
+                        <h3 className="text-base sm:text-lg font-black tracking-wide">
+                          {language === 'bn' ? 'সাইটের টাইটেল ও লোগো' : 'Site Title & Logo'}
+                        </h3>
+                        <p className="text-xs text-slate-400 mt-1 max-w-xl">
+                          {language === 'bn'
+                            ? 'সাইটের নাম ও লোগো বদলান — সেভ করলেই হেডারে দেখাবে। বাকি কিছু বদলাবে না।'
+                            : 'Change the site name and logo — saving updates the header. Nothing else changes.'}
+                        </p>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                {!isSuperAdmin && (
+                  <div className="p-4 rounded-xl border border-amber-300 bg-amber-50 dark:bg-amber-950/40 dark:border-amber-800 text-sm text-amber-800 dark:text-amber-200 flex items-start gap-2">
+                    <AlertTriangle className="w-4 h-4 mt-0.5 shrink-0" />
+                    <span>{language === 'bn' ? 'শুধু SuperAdmin সাইটের টাইটেল ও লোগো বদলাতে পারবেন।' : 'Only a SuperAdmin can change the site title and logo.'}</span>
+                  </div>
+                )}
+
+                {/* Site Title */}
+                <div className="p-5 bg-slate-50 dark:bg-slate-800/60 rounded-2xl border border-gray-200 dark:border-slate-700/60 space-y-3">
+                  <label className="block text-sm font-bold text-slate-900 dark:text-white">
+                    {language === 'bn' ? 'সাইটের টাইটেল' : 'Site Title'}
+                  </label>
+                  <input
+                    type="text"
+                    value={siteForm.brandName}
+                    disabled={!isSuperAdmin}
+                    onChange={(e) => setSiteForm((prev) => ({ ...prev, brandName: e.target.value }))}
+                    placeholder="The GeoPacts"
+                    className="w-full px-3 py-2.5 rounded-xl border border-gray-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-sm font-semibold text-slate-900 dark:text-white outline-none focus:ring-2 focus:ring-slate-500 disabled:opacity-50"
+                  />
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                    {language === 'bn' ? 'এই নামটাই সাইটের হেডারে ও ব্রাউজার ট্যাবে দেখাবে।' : 'This name shows in the site header and the browser tab.'}
+                  </p>
+                </div>
+
+                {/* Logo */}
+                <div className="p-5 bg-slate-50 dark:bg-slate-800/60 rounded-2xl border border-gray-200 dark:border-slate-700/60 space-y-3">
+                  <label className="block text-sm font-bold text-slate-900 dark:text-white">
+                    {language === 'bn' ? 'লোগো' : 'Logo'}
+                  </label>
+                  <div className="flex items-center gap-4">
+                    <div className="w-16 h-16 rounded-xl border border-gray-300 dark:border-slate-600 bg-white flex items-center justify-center overflow-hidden shrink-0">
+                      {siteForm.logoUrl ? (
+                        <img src={siteForm.logoUrl} alt="Site logo preview" className="w-full h-full object-contain" />
+                      ) : (
+                        <Globe className="w-7 h-7 text-slate-400" />
+                      )}
+                    </div>
+                    <div className="flex-1 space-y-2">
+                      <input
+                        type="text"
+                        value={siteForm.logoUrl}
+                        disabled={!isSuperAdmin}
+                        onChange={(e) => setSiteForm((prev) => ({ ...prev, logoUrl: e.target.value }))}
+                        placeholder="https://... (or upload a file below)"
+                        className="w-full px-3 py-2 rounded-xl border border-gray-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-sm text-slate-900 dark:text-white outline-none focus:ring-2 focus:ring-slate-500 disabled:opacity-50"
+                      />
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <label className={`inline-flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-bold cursor-pointer ${isSuperAdmin ? 'bg-slate-900 text-white hover:bg-slate-700' : 'bg-slate-300 text-slate-500 cursor-not-allowed'}`}>
+                          <Upload className="w-3.5 h-3.5" />
+                          {isUploadingSiteLogo ? (language === 'bn' ? 'আপলোড হচ্ছে…' : 'Uploading…') : (language === 'bn' ? 'লোগো আপলোড করুন' : 'Upload Logo')}
+                          <input
+                            type="file"
+                            accept="image/*"
+                            className="hidden"
+                            disabled={!isSuperAdmin || isUploadingSiteLogo}
+                            onChange={(e) => {
+                              const f = e.target.files?.[0];
+                              if (f) void handleSiteLogoUpload(f);
+                              e.target.value = '';
+                            }}
+                          />
+                        </label>
+                        {siteForm.logoUrl && (
+                          <button
+                            type="button"
+                            disabled={!isSuperAdmin}
+                            onClick={() => setSiteForm((prev) => ({ ...prev, logoUrl: '' }))}
+                            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold border border-gray-300 dark:border-slate-600 text-slate-600 dark:text-slate-300 hover:bg-white dark:hover:bg-slate-800 disabled:opacity-50"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                            {language === 'bn' ? 'লোগো সরান' : 'Remove Logo'}
+                          </button>
+                        )}
+                      </div>
+                      <p className="text-xs text-slate-500 dark:text-slate-400">
+                        {language === 'bn' ? 'বর্গাকার PNG বা WebP ভালো দেখায়। খালি রাখলে আগের গ্লোব আইকনটাই থাকবে।' : 'A square PNG or WebP looks best. Leave empty to keep the globe icon.'}
+                      </p>
+                    </div>
+                  </div>
+                </div>
+
+                {siteSettingsMsg && (
+                  <div className={`p-3.5 rounded-xl border text-sm font-semibold ${siteSettingsMsg.type === 'success' ? 'border-emerald-300 bg-emerald-50 text-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-200 dark:border-emerald-800' : 'border-red-300 bg-red-50 text-red-800 dark:bg-red-950/40 dark:text-red-200 dark:border-red-800'}`}>
+                    {siteSettingsMsg.text}
+                  </div>
+                )}
+
+                <div className="flex justify-end">
+                  <button
+                    type="button"
+                    disabled={!isSuperAdmin || isSavingSiteSettings}
+                    onClick={() => void handleSaveSiteSettings()}
+                    className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-slate-900 text-white text-sm font-bold hover:bg-slate-700 disabled:opacity-50"
+                  >
+                    <Check className="w-4 h-4" />
+                    {isSavingSiteSettings ? (language === 'bn' ? 'সেভ হচ্ছে…' : 'Saving…') : (language === 'bn' ? 'সেভ করুন' : 'Save Settings')}
+                  </button>
+                </div>
+              </div>
+            )}
+
             {/* 10. SITEMAPS & GOOGLE NEWS XML MANAGEMENT CENTER */}
             {activeTab === 'sitemaps' && (
               <div className="space-y-6">
@@ -6355,3 +6562,4 @@ Sitemap: ${getClientSiteUrl()}/news-sitemap.xml`}
     </div>
   );
 };
+
