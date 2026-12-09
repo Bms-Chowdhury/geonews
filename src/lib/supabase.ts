@@ -14,7 +14,7 @@
  */
 
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
-import { Post, Category, AdSettings, AppUser, UserRole, ArticleStatus, MediaItem, AuditLog } from '../types';
+import { Post, Category, AdSettings, SiteSettings, AppUser, UserRole, ArticleStatus, MediaItem, AuditLog } from '../types';
 import { INITIAL_POSTS, CATEGORIES } from '../data/posts';
 import { INITIAL_AD_SETTINGS } from '../data/adConfig';
 import { sanitizeArticleHtml } from './sanitizeHtml';
@@ -821,6 +821,103 @@ export async function saveAdSettings(newSettings: AdSettings): Promise<SupabaseO
   } catch (err: any) {
     console.error('Failed to persist ad settings to Supabase', err);
     return { success: false, error: err?.message || 'Failed to persist ad settings to Supabase.' };
+  }
+}
+
+// ============================================================================
+// SITE SETTINGS (BRAND NAME & LOGO)
+// Stored in public.site_settings (id 'primary'). Public can read; only a
+// SuperAdmin can write (enforced by RLS). No schema change needed: the logo
+// URL lives in the config JSONB column.
+// ============================================================================
+
+export const DEFAULT_SITE_SETTINGS: SiteSettings = {
+  brandName: 'The GeoPacts',
+  tagline: 'Modern Global News & Geopolitics Journal',
+  logoUrl: ''
+};
+
+export async function getCachedSiteSettings(): Promise<SiteSettings> {
+  const cacheKey = 'site_settings_active';
+  const cached = getFromCache<SiteSettings>(cacheKey);
+  if (cached) return cached;
+
+  const supabase = getSupabaseClient();
+  if (!supabase) {
+    setInCache(cacheKey, DEFAULT_SITE_SETTINGS, CACHE_TTL.SETTINGS);
+    return DEFAULT_SITE_SETTINGS;
+  }
+
+  try {
+    const { data, error } = await supabase
+      .from('site_settings')
+      .select('brand_name, tagline, config')
+      .eq('id', 'primary')
+      .maybeSingle();
+
+    if (error || !data) {
+      setInCache(cacheKey, DEFAULT_SITE_SETTINGS, CACHE_TTL.SETTINGS);
+      return DEFAULT_SITE_SETTINGS;
+    }
+
+    const config = (typeof data.config === 'string' ? JSON.parse(data.config) : data.config) || {};
+    const settings: SiteSettings = {
+      brandName: (data.brand_name || DEFAULT_SITE_SETTINGS.brandName).trim() || DEFAULT_SITE_SETTINGS.brandName,
+      tagline: (data.tagline || DEFAULT_SITE_SETTINGS.tagline).trim() || DEFAULT_SITE_SETTINGS.tagline,
+      logoUrl: typeof config.logo_url === 'string' ? config.logo_url.trim() : ''
+    };
+    setInCache(cacheKey, settings, CACHE_TTL.SETTINGS);
+    return settings;
+  } catch (err) {
+    return DEFAULT_SITE_SETTINGS;
+  }
+}
+
+/**
+ * Persist Site Settings to Cache and Database (SuperAdmin only, enforced by RLS).
+ */
+export async function saveSiteSettings(newSettings: SiteSettings): Promise<SupabaseOperationResult<SiteSettings>> {
+  const cacheKey = 'site_settings_active';
+  setInCache(cacheKey, newSettings, CACHE_TTL.SETTINGS);
+  try {
+    localStorage.setItem('geopacts_site_settings', JSON.stringify(newSettings));
+  } catch (e) {
+    // Ignore storage quota error
+  }
+
+  const supabase = getSupabaseClient();
+  if (!supabase) {
+    return { success: false, error: 'Supabase client is not configured. Please check VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY.' };
+  }
+
+  // Pre-flight session check: ensure Supabase Auth session is active
+  const { data: { session }, error: sessionErr } = await supabase.auth.getSession();
+  if (sessionErr || !session?.user) {
+    return {
+      success: false,
+      error: 'Authentication Required (401): No active Supabase Auth session. You must be signed into Supabase Auth with SuperAdmin privileges to modify site settings.'
+    };
+  }
+
+  try {
+    const { error } = await supabase.from('site_settings').upsert({
+      id: 'primary',
+      brand_name: newSettings.brandName,
+      tagline: newSettings.tagline,
+      config: { logo_url: newSettings.logoUrl },
+      updated_at: new Date().toISOString()
+    });
+    if (error) {
+      console.error('Failed to persist site settings to Supabase', error);
+      return {
+        success: false,
+        error: error.message || 'Failed to persist site settings to Supabase.'
+      };
+    }
+    return { success: true, data: newSettings };
+  } catch (err: any) {
+    console.error('Failed to persist site settings to Supabase', err);
+    return { success: false, error: err?.message || 'Failed to persist site settings to Supabase.' };
   }
 }
 
@@ -2041,4 +2138,5 @@ export async function recordAuditLogInSupabase(log: Partial<AuditLog>): Promise<
     return { success: false, error: err?.message || 'Failed to record audit log.' };
   }
 }
+
 
