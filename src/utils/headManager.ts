@@ -15,8 +15,17 @@ import { Post } from '../types';
 import { slugify } from './seoHelpers';
 import { getClientSiteUrl } from './siteUrl';
 
-const SITE_NAME = 'The GeoPacts';
-const DEFAULT_TITLE = 'The GeoPacts – Global Geopolitics, Economy & World Affairs';
+let SITE_NAME = 'The GeoPacts';
+
+/** Set by the app once the saved site settings load; head tags read the current name. */
+export function setSiteName(name: string): void {
+  const clean = (name || '').trim();
+  if (clean) SITE_NAME = clean;
+}
+
+function defaultTitle(): string {
+  return `${SITE_NAME} – Global Geopolitics, Economy & World Affairs`;
+}
 const DEFAULT_DESCRIPTION = 'The GeoPacts is an independent news and intelligence publication covering world affairs, geopolitics, global economy, diplomacy, and strategic analysis.';
 const DEFAULT_IMAGE = '/og-default.jpg';
 
@@ -245,19 +254,21 @@ export function updateNotFoundHead(): void {
  */
 export function resetDefaultHead(): void {
   const siteUrl = getClientSiteUrl();
-  document.title = DEFAULT_TITLE;
+  const title = defaultTitle();
+  document.title = title;
   setMetaContent('description', DEFAULT_DESCRIPTION);
   setCanonicalUrl(siteUrl || '/');
   setRobotsTag(null);
 
   setMetaContent('og:type', 'website', true);
-  setMetaContent('og:title', DEFAULT_TITLE, true);
+  setMetaContent('og:title', title, true);
   setMetaContent('og:description', DEFAULT_DESCRIPTION, true);
   setMetaContent('og:url', siteUrl || '/', true);
   setMetaContent('og:image', DEFAULT_IMAGE, true);
   setMetaContent('og:site_name', SITE_NAME, true);
 
-  applyTwitterMeta(DEFAULT_TITLE, DEFAULT_DESCRIPTION, DEFAULT_IMAGE);
+  applyTwitterMeta(title, DEFAULT_DESCRIPTION, DEFAULT_IMAGE);
 
   setJsonLdSchema('geopacts-article-schema', null);
 }
+
