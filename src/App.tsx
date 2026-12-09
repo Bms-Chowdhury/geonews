@@ -21,12 +21,14 @@ import { Sidebar } from './components/Sidebar';
 import { Footer } from './components/Footer';
 import { INITIAL_POSTS, CATEGORIES } from './data/posts';
 import { INITIAL_AD_SETTINGS } from './data/adConfig';
-import { Post, Language, Theme, ViewMode, FilterTab, AdSettings, AppUser, UserRole } from './types';
+import { Post, Language, Theme, ViewMode, FilterTab, AdSettings, SiteSettings, AppUser, UserRole } from './types';
 import { AdBanner } from './components/AdBanner';
 import { 
   getCachedArticles, 
   getCachedArticleDetail, 
   getCachedAdSettings, 
+  getCachedSiteSettings,
+  DEFAULT_SITE_SETTINGS,
   saveAdSettings,
   invalidateCache,
   getSupabaseCurrentUser,
@@ -37,6 +39,7 @@ import {
   isSupabaseConfigured
 } from './lib/supabase';
 import {
+  setSiteName,
   updateArticleHead,
   updateCategoryHead,
   updateAuthorHead,
@@ -145,6 +148,19 @@ export default function App() {
       }
     }
     return INITIAL_AD_SETTINGS;
+  });
+
+  // 7. Site Settings (brand name & logo) state
+  const [siteSettings, setSiteSettings] = useState<SiteSettings>(() => {
+    const saved = localStorage.getItem('thegeopacts_site_settings');
+    if (saved) {
+      try {
+        return JSON.parse(saved);
+      } catch (e) {
+        console.error(e);
+      }
+    }
+    return DEFAULT_SITE_SETTINGS;
   });
 
   // 8. Navigation, filtering and view modes
@@ -438,6 +454,12 @@ export default function App() {
     localStorage.setItem('thegeopacts_ad_settings', JSON.stringify(newSettings));
   };
 
+  const handleUpdateSiteSettings = (newSettings: SiteSettings) => {
+    setSiteSettings(newSettings);
+    setSiteName(newSettings.brandName);
+    localStorage.setItem('thegeopacts_site_settings', JSON.stringify(newSettings));
+  };
+
   // Hydrate fresh data with Cache-First SWR strategy (avoids unnecessary database requests)
   useEffect(() => {
     let isMounted = true;
@@ -453,6 +475,15 @@ export default function App() {
       .then((freshAds) => {
         if (isMounted && freshAds) {
           setAdSettings(freshAds);
+        }
+      })
+      .catch(console.error);
+
+    getCachedSiteSettings()
+      .then((freshSite) => {
+        if (isMounted && freshSite) {
+          setSiteSettings(freshSite);
+          setSiteName(freshSite.brandName);
         }
       })
       .catch(console.error);
@@ -787,6 +818,8 @@ export default function App() {
       <Header
         language={language}
         adSettings={adSettings}
+        siteName={siteSettings.brandName}
+        logoUrl={siteSettings.logoUrl}
         onResetToHome={() => {
           setActivePage('home');
           setSelectedCategory('all');
@@ -1231,6 +1264,8 @@ export default function App() {
             }}
             adSettings={adSettings}
             onUpdateAdSettings={handleUpdateAdSettings}
+            siteSettings={siteSettings}
+            onUpdateSiteSettings={handleUpdateSiteSettings}
             onArticleCreated={(newPost) => {
               setPosts((prev) => [newPost, ...prev]);
               showToast(`Article published: "${newPost.title.slice(0, 30)}..."`);
@@ -1335,5 +1370,6 @@ export default function App() {
     </div>
   );
 }
+
 
 
