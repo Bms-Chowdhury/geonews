@@ -155,7 +155,8 @@ export default function App() {
     const saved = localStorage.getItem('thegeopacts_site_settings');
     if (saved) {
       try {
-        return JSON.parse(saved);
+        const parsed = JSON.parse(saved);
+        return { ...DEFAULT_SITE_SETTINGS, ...parsed, author: parsed.author ?? DEFAULT_SITE_SETTINGS.author };
       } catch (e) {
         console.error(e);
       }
@@ -1242,6 +1243,7 @@ export default function App() {
             allPosts={publishedPosts}
             onSelectRelated={handleOpenArticle}
             adSettings={adSettings}
+            authorProfile={siteSettings.author}
           />
         )}
 
