@@ -249,8 +249,16 @@ export interface AdSettings {
   slots: Record<AdSlotType, AdSlotConfig>;
 }
 
+export interface AuthorProfile {
+  name: string;
+  role: string;
+  bio: string;
+  photoUrl: string;
+}
+
 export interface SiteSettings {
   brandName: string;
   tagline: string;
   logoUrl: string;
+  author?: AuthorProfile;
 }
