@@ -27,7 +27,32 @@ function defaultTitle(): string {
   return `${SITE_NAME} – Global Geopolitics, Economy & World Affairs`;
 }
 const DEFAULT_DESCRIPTION = 'The GeoPacts is an independent news and intelligence publication covering world affairs, geopolitics, global economy, diplomacy, and strategic analysis.';
-const DEFAULT_IMAGE = '/og-default.jpg';
+const DEFAULT_IMAGE_PATH = '/og-default.jpg';
+const LIVE_SITE_ORIGIN = 'https://geonews-w9j.pages.dev';
+
+/**
+ * Origin the page is actually served from. og/twitter image URLs must
+ * resolve on the live domain, not the (not yet connected) custom domain
+ * baked into VITE_SITE_URL.
+ */
+function imageOrigin(): string {
+  if (typeof window !== 'undefined' && window.location?.origin) {
+    return window.location.origin.replace(/\/+$/, '');
+  }
+  return LIVE_SITE_ORIGIN;
+}
+
+/** Absolute URL of the branded default share image on the live domain. */
+function defaultImage(): string {
+  return `${imageOrigin()}${DEFAULT_IMAGE_PATH}`;
+}
+
+/** Make an image URL absolute (og/twitter images must be absolute). */
+function resolveImage(image?: string | null): string {
+  if (!image) return defaultImage();
+  if (image.startsWith('/')) return `${imageOrigin()}${image}`;
+  return image;
+}
 
 function getTwitterHandle(): string {
   return ((import.meta.env.VITE_TWITTER_HANDLE || import.meta.env.TWITTER_HANDLE) as string | undefined)?.trim() || '';
@@ -117,7 +142,7 @@ export function updateArticleHead(post: Post): void {
   const description = post.seoDescription || post.excerpt;
   const slug = post.slug || post.id;
   const articleUrl = `${siteUrl}/article/${slug}`;
-  const imageUrl = post.imageUrl || DEFAULT_IMAGE;
+  const imageUrl = resolveImage(post.imageUrl);
   const logoUrl = `${siteUrl}/logo.png`;
 
   // Title
@@ -196,9 +221,9 @@ export function updateCategoryHead(categorySlug: string, categoryName: string, c
   setMetaContent('og:title', title, true);
   setMetaContent('og:description', description, true);
   setMetaContent('og:url', url, true);
-  setMetaContent('og:image', DEFAULT_IMAGE, true);
+  setMetaContent('og:image', defaultImage(), true);
 
-  applyTwitterMeta(title, description, DEFAULT_IMAGE);
+  applyTwitterMeta(title, description, defaultImage());
 
   setJsonLdSchema('geopacts-article-schema', null);
 }
@@ -222,9 +247,9 @@ export function updateAuthorHead(authorName: string): void {
   setMetaContent('og:title', title, true);
   setMetaContent('og:description', description, true);
   setMetaContent('og:url', url, true);
-  setMetaContent('og:image', DEFAULT_IMAGE, true);
+  setMetaContent('og:image', defaultImage(), true);
 
-  applyTwitterMeta(title, description, DEFAULT_IMAGE);
+  applyTwitterMeta(title, description, defaultImage());
 
   setJsonLdSchema('geopacts-article-schema', null);
 }
@@ -244,7 +269,7 @@ export function updateNotFoundHead(): void {
   setMetaContent('og:description', 'The page you requested could not be found on The GeoPacts.', true);
   setMetaContent('og:url', `${siteUrl}/404`, true);
 
-  applyTwitterMeta(`404 - Page Not Found | ${SITE_NAME}`, 'The page you requested could not be found on The GeoPacts.', DEFAULT_IMAGE);
+  applyTwitterMeta(`404 - Page Not Found | ${SITE_NAME}`, 'The page you requested could not be found on The GeoPacts.', defaultImage());
 
   setJsonLdSchema('geopacts-article-schema', null);
 }
@@ -264,10 +289,10 @@ export function resetDefaultHead(): void {
   setMetaContent('og:title', title, true);
   setMetaContent('og:description', DEFAULT_DESCRIPTION, true);
   setMetaContent('og:url', siteUrl || '/', true);
-  setMetaContent('og:image', DEFAULT_IMAGE, true);
+  setMetaContent('og:image', defaultImage(), true);
   setMetaContent('og:site_name', SITE_NAME, true);
 
-  applyTwitterMeta(title, DEFAULT_DESCRIPTION, DEFAULT_IMAGE);
+  applyTwitterMeta(title, DEFAULT_DESCRIPTION, defaultImage());
 
   setJsonLdSchema('geopacts-article-schema', null);
 }
