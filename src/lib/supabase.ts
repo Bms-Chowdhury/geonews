@@ -14,7 +14,7 @@
  */
 
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
-import { Post, Category, AdSettings, SiteSettings, AppUser, UserRole, ArticleStatus, MediaItem, AuditLog } from '../types';
+import { Post, Category, AdSettings, SiteSettings, AuthorProfile, AppUser, UserRole, ArticleStatus, MediaItem, AuditLog } from '../types';
 import { INITIAL_POSTS, CATEGORIES } from '../data/posts';
 import { INITIAL_AD_SETTINGS } from '../data/adConfig';
 import { sanitizeArticleHtml } from './sanitizeHtml';
@@ -825,22 +825,46 @@ export async function saveAdSettings(newSettings: AdSettings): Promise<SupabaseO
 }
 
 // ============================================================================
-// SITE SETTINGS (BRAND NAME & LOGO)
+// SITE SETTINGS (BRAND NAME, LOGO & AUTHOR PROFILE)
 // Stored in public.site_settings (id 'primary'). Public can read; only a
 // SuperAdmin can write (enforced by RLS). No schema change needed: the logo
-// URL lives in the config JSONB column.
+// URL and the author profile live in the config JSONB column
+// (config.logo_url and config.author).
 // ============================================================================
+
+// Shown on articles until the owner saves their own profile in the
+// Admin Dashboard (Author Profile tab).
+export const DEFAULT_AUTHOR_PROFILE: AuthorProfile = {
+  name: 'Farhan Rahman',
+  role: 'Editor, The GeoPacts',
+  bio: 'Farhan Rahman writes on geopolitics, diplomacy and conflict for The GeoPacts.',
+  photoUrl: ''
+};
 
 export const DEFAULT_SITE_SETTINGS: SiteSettings = {
   brandName: 'The GeoPacts',
   tagline: 'Modern Global News & Geopolitics Journal',
-  logoUrl: ''
+  logoUrl: '',
+  author: DEFAULT_AUTHOR_PROFILE
 };
+
+// A saved profile is used as-is (empty role/bio/photo stay empty); only a
+// missing profile or an empty name falls back to the defaults.
+function normalizeAuthorProfile(raw: any): AuthorProfile {
+  if (!raw || typeof raw !== 'object') return { ...DEFAULT_AUTHOR_PROFILE };
+  const name = typeof raw.name === 'string' ? raw.name.trim() : '';
+  return {
+    name: name || DEFAULT_AUTHOR_PROFILE.name,
+    role: typeof raw.role === 'string' ? raw.role.trim() : '',
+    bio: typeof raw.bio === 'string' ? raw.bio.trim() : '',
+    photoUrl: typeof (raw.photo_url ?? raw.photoUrl) === 'string' ? (raw.photo_url ?? raw.photoUrl).trim() : ''
+  };
+}
 
 export async function getCachedSiteSettings(): Promise<SiteSettings> {
   const cacheKey = 'site_settings_active';
   const cached = getFromCache<SiteSettings>(cacheKey);
-  if (cached) return cached;
+  if (cached) return { ...DEFAULT_SITE_SETTINGS, ...cached, author: normalizeAuthorProfile(cached.author) };
 
   const supabase = getSupabaseClient();
   if (!supabase) {
@@ -864,7 +888,8 @@ export async function getCachedSiteSettings(): Promise<SiteSettings> {
     const settings: SiteSettings = {
       brandName: (data.brand_name || DEFAULT_SITE_SETTINGS.brandName).trim() || DEFAULT_SITE_SETTINGS.brandName,
       tagline: (data.tagline || DEFAULT_SITE_SETTINGS.tagline).trim() || DEFAULT_SITE_SETTINGS.tagline,
-      logoUrl: typeof config.logo_url === 'string' ? config.logo_url.trim() : ''
+      logoUrl: typeof config.logo_url === 'string' ? config.logo_url.trim() : '',
+      author: normalizeAuthorProfile(config.author)
     };
     setInCache(cacheKey, settings, CACHE_TTL.SETTINGS);
     return settings;
@@ -904,7 +929,15 @@ export async function saveSiteSettings(newSettings: SiteSettings): Promise<Supab
       id: 'primary',
       brand_name: newSettings.brandName,
       tagline: newSettings.tagline,
-      config: { logo_url: newSettings.logoUrl },
+      config: {
+        logo_url: newSettings.logoUrl,
+        author: {
+          name: (newSettings.author?.name || DEFAULT_AUTHOR_PROFILE.name).trim(),
+          role: (newSettings.author?.role || '').trim(),
+          bio: (newSettings.author?.bio || '').trim(),
+          photo_url: (newSettings.author?.photoUrl || '').trim()
+        }
+      },
       updated_at: new Date().toISOString()
     });
     if (error) {
