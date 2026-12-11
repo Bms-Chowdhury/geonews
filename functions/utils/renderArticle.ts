@@ -372,6 +372,31 @@ export async function handleArticlePrerender(
     }
   };
 
+  const breadcrumbSchema = {
+    '@context': 'https://schema.org',
+    '@type': 'BreadcrumbList',
+    'itemListElement': [
+      {
+        '@type': 'ListItem',
+        'position': 1,
+        'name': 'Home',
+        'item': `${siteUrl}/`
+      },
+      {
+        '@type': 'ListItem',
+        'position': 2,
+        'name': resolvedArticle.category,
+        'item': `${siteUrl}/category/${encodeURIComponent(resolvedArticle.categorySlug)}`
+      },
+      {
+        '@type': 'ListItem',
+        'position': 3,
+        'name': resolvedArticle.title,
+        'item': canonicalUrl
+      }
+    ]
+  };
+
   const html = `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -409,6 +434,10 @@ export async function handleArticlePrerender(
   <!-- JSON-LD NewsArticle Schema -->
   <script type="application/ld+json">
   ${JSON.stringify(newsArticleSchema)}
+  </script>
+  <!-- JSON-LD BreadcrumbList Schema -->
+  <script type="application/ld+json">
+  ${JSON.stringify(breadcrumbSchema)}
   </script>
 </head>
 <body style="font-family: system-ui, -apple-system, sans-serif; background: #f8fafc; color: #0f172a; margin: 0; padding: 24px;">
@@ -459,6 +488,142 @@ export async function handleArticlePrerender(
     headers: {
       'Content-Type': 'text/html; charset=utf-8',
       'Cache-Control': 'public, max-age=300, s-maxage=600, stale-while-revalidate=86400',
+      'Vary': 'User-Agent'
+    }
+  });
+}
+
+/**
+ * Prerendered homepage for legitimate search/social bots.
+ * Humans never see this (middleware only routes bot user-agents here);
+ * it gives crawlers the site title/description, canonical, OG tags and
+ * links to the latest published articles instead of an empty SPA shell.
+ */
+export async function handleHomepagePrerender(
+  env: Env,
+  request?: Request | { url: string }
+): Promise<Response> {
+  const origin = request?.url ? new URL(request.url).origin : '';
+  const siteUrl = (env.SITE_URL || '').trim().replace(/\/+$/, '') || origin || 'https://geonews-w9j.pages.dev';
+  const twitterHandle = (env.TWITTER_HANDLE || '').trim();
+  const title = 'The GeoPacts – Global Geopolitics, Economy & World Affairs';
+  const description = 'The GeoPacts is an independent news and intelligence publication covering world affairs, geopolitics, global economy, diplomacy, and strategic analysis.';
+  const ogImage = `${siteUrl}/og-default.jpg`;
+
+  const supabaseUrl = env.SUPABASE_URL || env.VITE_SUPABASE_URL;
+  const supabaseKey = env.SUPABASE_ANON_KEY || env.VITE_SUPABASE_ANON_KEY;
+
+  let articles: Array<{ id: string; slug: string; title: string; excerpt?: string; category?: string; category_slug?: string; published_at?: string }> = [];
+  if (supabaseUrl && supabaseKey) {
+    try {
+      const supabase = createClient(supabaseUrl, supabaseKey);
+      const { data } = await supabase
+        .from('articles')
+        .select('id, slug, title, excerpt, category, category_slug, published_at')
+        .eq('status', 'published')
+        .order('published_at', { ascending: false })
+        .limit(20);
+      if (Array.isArray(data)) {
+        articles = data;
+      }
+    } catch (err) {
+      console.warn('[renderHome] Failed to query latest articles:', err);
+    }
+  }
+
+  const websiteSchema = {
+    '@context': 'https://schema.org',
+    '@graph': [
+      {
+        '@type': 'Organization',
+        '@id': `${siteUrl}/#organization`,
+        'name': 'The GeoPacts',
+        'url': `${siteUrl}/`,
+        'logo': { '@type': 'ImageObject', 'url': ogImage }
+      },
+      {
+        '@type': 'WebSite',
+        '@id': `${siteUrl}/#website`,
+        'url': `${siteUrl}/`,
+        'name': 'The GeoPacts',
+        'description': description,
+        'publisher': { '@id': `${siteUrl}/#organization` }
+      }
+    ]
+  };
+
+  const articleItems = articles.map((a) => {
+    const href = `${siteUrl}/article/${escapeHtml(a.slug || a.id)}`;
+    const date = a.published_at
+      ? new Date(a.published_at).toLocaleDateString('en-GB', { year: 'numeric', month: 'long', day: 'numeric' })
+      : '';
+    return `      <li style="margin-bottom: 20px;">
+        ${a.category ? `<span style="font-size: 12px; font-weight: 700; color: #dc2626; text-transform: uppercase; letter-spacing: 0.05em;">${escapeHtml(a.category)}</span><br>` : ''}
+        <a href="${href}" style="color: #0f172a; text-decoration: none; font-weight: 700; font-size: 18px; line-height: 1.4;">${escapeHtml(a.title)}</a>
+        ${date ? `<br><time datetime="${escapeHtml(a.published_at || '')}" style="font-size: 13px; color: #64748b;">${escapeHtml(date)}</time>` : ''}
+        ${a.excerpt ? `<p style="margin: 6px 0 0 0; font-size: 15px; line-height: 1.6; color: #334155;">${escapeHtml(a.excerpt)}</p>` : ''}
+      </li>`;
+  }).join('\n');
+
+  const html = `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>${escapeHtml(title)}</title>
+  <meta name="description" content="${escapeHtml(description)}">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <link rel="canonical" href="${siteUrl}/">
+  <meta name="robots" content="index, follow, max-snippet:-1, max-image-preview:large, max-video-preview:-1">
+
+  <meta property="og:site_name" content="The GeoPacts">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="${siteUrl}/">
+  <meta property="og:title" content="${escapeHtml(title)}">
+  <meta property="og:description" content="${escapeHtml(description)}">
+  <meta property="og:image" content="${ogImage}">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="The GeoPacts — Modern Global News &amp; Geopolitics Journal">
+
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:url" content="${siteUrl}/">
+  <meta name="twitter:title" content="${escapeHtml(title)}">
+  <meta name="twitter:description" content="${escapeHtml(description)}">
+  <meta name="twitter:image" content="${ogImage}">
+  ${twitterHandle ? `<meta name="twitter:site" content="${escapeHtml(twitterHandle)}">
+  <meta name="twitter:creator" content="${escapeHtml(twitterHandle)}">` : ''}
+
+  <script type="application/ld+json">
+  ${JSON.stringify(websiteSchema)}
+  </script>
+</head>
+<body style="font-family: system-ui, -apple-system, sans-serif; background: #f8fafc; color: #0f172a; margin: 0; padding: 24px;">
+  <main style="max-width: 800px; margin: 0 auto; background: #ffffff; padding: 32px; border-radius: 12px; box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1);">
+    <h1 style="font-size: 32px; line-height: 1.25; margin: 0 0 12px 0; font-weight: 800;">The GeoPacts</h1>
+    <p style="font-size: 17px; line-height: 1.6; color: #334155; margin: 0 0 20px 0;">${escapeHtml(description)}</p>
+    <nav style="margin-bottom: 28px; display: flex; gap: 14px; flex-wrap: wrap;">
+      <a href="${siteUrl}/category/world" style="color: #2563eb; font-weight: 600; text-decoration: none;">World</a>
+      <a href="${siteUrl}/category/geopolitics" style="color: #2563eb; font-weight: 600; text-decoration: none;">Geopolitics</a>
+      <a href="${siteUrl}/category/geoeconomy" style="color: #2563eb; font-weight: 600; text-decoration: none;">GeoEconomy</a>
+      <a href="${siteUrl}/category/diplomacy" style="color: #2563eb; font-weight: 600; text-decoration: none;">Diplomacy</a>
+      <a href="${siteUrl}/category/conflict" style="color: #2563eb; font-weight: 600; text-decoration: none;">Conflict</a>
+      <a href="${siteUrl}/about" style="color: #2563eb; font-weight: 600; text-decoration: none;">About Us</a>
+      <a href="${siteUrl}/editorial-policy" style="color: #2563eb; font-weight: 600; text-decoration: none;">Editorial Policy</a>
+      <a href="${siteUrl}/contact" style="color: #2563eb; font-weight: 600; text-decoration: none;">Contact</a>
+    </nav>
+    <h2 style="font-size: 22px; font-weight: 800; margin: 0 0 18px 0;">Latest articles</h2>
+    ${articles.length > 0 ? `<ul style="list-style-type: none; padding: 0; margin: 0;">
+${articleItems}
+    </ul>` : '<p style="color: #64748b;">Latest articles are available on the homepage.</p>'}
+  </main>
+</body>
+</html>`;
+
+  return new Response(html, {
+    status: 200,
+    headers: {
+      'Content-Type': 'text/html; charset=utf-8',
+      'Cache-Control': 'public, max-age=300, stale-while-revalidate=86400',
       'Vary': 'User-Agent'
     }
   });
