@@ -143,6 +143,17 @@ export const ArticleReaderModal: React.FC<ArticleReaderModalProps> = ({
   const title = language === 'bn' ? post.titleBn : post.title;
   const excerpt = language === 'bn' ? post.excerptBn : post.excerpt;
   const content = language === 'bn' ? post.contentBn : post.content;
+  // Table of Contents: build from the article's own headings (h2 in HTML,
+  // ### in Markdown), instead of the hard-coded generic items.
+  // Excludes the trailing Source references / Related topics sections.
+  const tocItems: string[] = (() => {
+    const excluded = /^(source references|related topics|related-topic suggestions)$/i;
+    const clean = (t: string) => t.replace(/<[^>]*>/g, '').replace(/&amp;/g, '&').replace(/&quot;/g, '"').replace(/&#39;/g, "'").trim();
+    const htmlHeads = [...(content || '').matchAll(/<h2[^>]*>(.*?)<\/h2>/gi)].map((m) => clean(m[1])).filter((t) => t && !excluded.test(t));
+    if (htmlHeads.length) return htmlHeads;
+    const mdHeads = [...(content || '').matchAll(/^#{2,3}\s+(.+)$/gm)].map((m) => clean(m[1])).filter((t) => t && !excluded.test(t));
+    return mdHeads;
+  })();
   const profile = authorProfile ?? DEFAULT_AUTHOR_PROFILE;
   const authorName = profile.name || DEFAULT_AUTHOR_PROFILE.name;
   const authorInitials = authorName.trim().split(/\s+/).map((w) => w[0]).slice(0, 2).join('').toUpperCase();
@@ -355,9 +366,17 @@ export const ArticleReaderModal: React.FC<ArticleReaderModalProps> = ({
               <span>{language === 'bn' ? 'সূচিপত্র' : 'Table of Contents'}</span>
             </div>
             <ul className="text-xs text-slate-600 dark:text-slate-300 space-y-1.5 list-disc list-inside">
-              <li>{language === 'bn' ? '১. প্রেক্ষাপট ও মূল তাৎপর্য' : '1. Overview & Context'}</li>
-              <li>{language === 'bn' ? '২. কাঠামোগত বিশ্লেষণ ও প্রভাব' : '2. Architectural & Practical Impact'}</li>
-              <li>{language === 'bn' ? '৩. বিশেষজ্ঞ মতামত ও ভবিষ্যৎ দিকনির্দেশনা' : '3. Industry Outlook & Summary'}</li>
+              {tocItems.length ? (
+                tocItems.map((item, i) => (
+                  <li key={i}>{i + 1}. {item}</li>
+                ))
+              ) : (
+                <>
+                  <li>{language === 'bn' ? '১. প্রেক্ষাপট ও মূল তাৎপর্য' : '1. Overview & Context'}</li>
+                  <li>{language === 'bn' ? '২. কাঠামোগত বিশ্লেষণ ও প্রভাব' : '2. Architectural & Practical Impact'}</li>
+                  <li>{language === 'bn' ? '৩. বিশেষজ্ঞ মতামত ও ভবিষ্যৎ দিকনির্দেশনা' : '3. Industry Outlook & Summary'}</li>
+                </>
+              )}
             </ul>
           </div>
 
