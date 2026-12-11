@@ -1,6 +1,6 @@
 import type { PagesFunction } from '@cloudflare/workers-types';
 import type { Env } from './types';
-import { handleArticlePrerender } from './utils/renderArticle.ts';
+import { handleArticlePrerender, handleHomepagePrerender } from './utils/renderArticle.ts';
 import { checkRateLimit, buildRateLimitResponse } from './utils/rateLimit.ts';
 
 // Legitimate search engines, social platforms, and search console inspection tools that must NEVER be blocked
@@ -167,6 +167,45 @@ export const onRequest: PagesFunction<Env> = async (context) => {
       applySecurityHeaders(headers);
       return new Response(response.body, { status: response.status, headers });
     }
+  }
+
+  // 3. Homepage bot prerender: legitimate search/social bots requesting /
+  // get prerendered HTML (title, canonical, OG tags, latest article links)
+  // instead of the empty SPA shell. Human visitors are unaffected.
+  if (url.pathname === '/' && userAgent && (ALLOWED_BOTS.test(userAgent) || GENERAL_BOT_REGEX.test(userAgent))) {
+    const cacheKey = `${url.origin}/__bot_homepage__`;
+    const cache = typeof caches !== 'undefined' ? (caches as any).default : null;
+
+    if (cache) {
+      try {
+        const cached = await cache.match(cacheKey);
+        if (cached) {
+          return cached;
+        }
+      } catch {
+        // ignore cache lookup error
+      }
+    }
+
+    const response = await handleHomepagePrerender(context.env, context.request);
+    const headers = new Headers(response.headers);
+    headers.set('Vary', 'User-Agent');
+    applySecurityHeaders(headers);
+    const botResponse = new Response(response.body, { status: response.status, headers });
+
+    if (cache && botResponse.status === 200) {
+      try {
+        if (context.waitUntil) {
+          context.waitUntil(cache.put(cacheKey, botResponse.clone()));
+        } else {
+          await cache.put(cacheKey, botResponse.clone());
+        }
+      } catch {
+        // ignore cache put error
+      }
+    }
+
+    return botResponse;
   }
 
   // Normal human visitors fall through to the SPA client
