@@ -12,7 +12,8 @@ import {
   ListOrdered,
   ThumbsUp
 } from 'lucide-react';
-import { Post, Language, AdSettings } from '../types';
+import { Post, Language, AdSettings, AuthorProfile } from '../types';
+import { DEFAULT_AUTHOR_PROFILE } from '../lib/supabase';
 import { AdBanner } from './AdBanner';
 import { generateNewsArticleSchema, generateBreadcrumbsSchema, resolveSeoMetadata } from '../utils/seoHelpers';
 import { getClientSiteUrl } from '../utils/siteUrl';
@@ -30,6 +31,7 @@ interface ArticleReaderModalProps {
   allPosts: Post[];
   onSelectRelated: (post: Post) => void;
   adSettings: AdSettings;
+  authorProfile?: AuthorProfile;
   onOpenAdManager?: () => void;
 }
 
@@ -43,7 +45,8 @@ export const ArticleReaderModal: React.FC<ArticleReaderModalProps> = ({
   onToggleSave,
   allPosts,
   onSelectRelated,
-  adSettings
+  adSettings,
+  authorProfile
 }) => {
   const [fontSize, setFontSize] = useState<'sm' | 'base' | 'lg'>('base');
   const [copied, setCopied] = useState(false);
@@ -140,7 +143,9 @@ export const ArticleReaderModal: React.FC<ArticleReaderModalProps> = ({
   const title = language === 'bn' ? post.titleBn : post.title;
   const excerpt = language === 'bn' ? post.excerptBn : post.excerpt;
   const content = language === 'bn' ? post.contentBn : post.content;
-  const authorName = language === 'bn' ? post.author.nameBn : post.author.name;
+  const profile = authorProfile ?? DEFAULT_AUTHOR_PROFILE;
+  const authorName = profile.name || DEFAULT_AUTHOR_PROFILE.name;
+  const authorInitials = authorName.trim().split(/\s+/).map((w) => w[0]).slice(0, 2).join('').toUpperCase();
   const date = language === 'bn' ? post.dateBn : post.date;
   const categoryName = language === 'bn' ? post.categoryBn : post.category;
 
@@ -272,17 +277,25 @@ export const ArticleReaderModal: React.FC<ArticleReaderModalProps> = ({
           {/* Author Meta Row */}
           <div className="flex flex-wrap items-center justify-between gap-4 py-4 border-y border-gray-100 dark:border-slate-800 mb-6">
             <div className="flex items-center gap-3">
-              <img
-                src={post.author.avatar}
-                alt={authorName}
-                loading="lazy"
-                decoding="async"
-                className="w-11 h-11 rounded-full object-cover border-2 border-red-500"
-                referrerPolicy="no-referrer"
-              />
+              {profile.photoUrl ? (
+                <img
+                  src={profile.photoUrl}
+                  alt={authorName}
+                  loading="lazy"
+                  decoding="async"
+                  className="w-11 h-11 rounded-full object-cover border-2 border-red-500"
+                  referrerPolicy="no-referrer"
+                />
+              ) : (
+                <div className="w-11 h-11 rounded-full bg-red-600 text-white flex items-center justify-center text-sm font-black border-2 border-red-500 shrink-0">
+                  {authorInitials}
+                </div>
+              )}
               <div>
                 <h4 className="text-sm font-bold text-slate-900 dark:text-white">{authorName}</h4>
-                <p className="text-xs text-slate-500 dark:text-slate-400">{post.author.role}</p>
+                {profile.role && (
+                  <p className="text-xs text-slate-500 dark:text-slate-400">{profile.role}</p>
+                )}
               </div>
             </div>
 
@@ -455,26 +468,34 @@ export const ArticleReaderModal: React.FC<ArticleReaderModalProps> = ({
 
           {/* Author Biography Box (The GeoPacts Style) */}
           <div className="bg-slate-50 dark:bg-slate-800/80 border border-gray-200 dark:border-slate-700 rounded-xl p-5 sm:p-6 mt-8 flex flex-col sm:flex-row items-center sm:items-start gap-4">
-            <img
-              src={post.author.avatar}
-              alt={authorName}
-              loading="lazy"
-              decoding="async"
-              className="w-16 h-16 rounded-full object-cover border-2 border-red-600 shrink-0"
-              referrerPolicy="no-referrer"
-            />
+            {profile.photoUrl ? (
+              <img
+                src={profile.photoUrl}
+                alt={authorName}
+                loading="lazy"
+                decoding="async"
+                className="w-16 h-16 rounded-full object-cover border-2 border-red-600 shrink-0"
+                referrerPolicy="no-referrer"
+              />
+            ) : (
+              <div className="w-16 h-16 rounded-full bg-red-600 text-white flex items-center justify-center text-xl font-black border-2 border-red-600 shrink-0">
+                {authorInitials}
+              </div>
+            )}
             <div className="text-center sm:text-left">
               <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2">
                 <h4 className="text-base font-bold text-slate-900 dark:text-white">{authorName}</h4>
-                <span className="text-xs px-2 py-0.5 bg-red-100 dark:bg-red-950/60 text-red-600 rounded font-semibold">
-                  {post.author.role}
-                </span>
+                {profile.role && (
+                  <span className="text-xs px-2 py-0.5 bg-red-100 dark:bg-red-950/60 text-red-600 rounded font-semibold">
+                    {profile.role}
+                  </span>
+                )}
               </div>
-              <p className="text-xs text-slate-600 dark:text-slate-400 mt-2 leading-relaxed">
-                {language === 'bn'
-                  ? 'দ্য জিওপ্যাক্টস আন্তর্জাতিক সম্পাদকীয় বিভাগের জ্যেষ্ঠ বিশ্লেষক। আধুনিক প্রযুক্তি, অর্থনীতি এবং বৈশ্বিক জলবায়ু পরিবর্তনের ওপর নিয়মিত কলাম লিখছেন।'
-                  : 'Senior Contributing Editor at The GeoPacts Editorial Desk. Covering breakthroughs across emergent technology, global economics, and systemic policy.'}
-              </p>
+              {profile.bio && (
+                <p className="text-xs text-slate-600 dark:text-slate-400 mt-2 leading-relaxed">
+                  {profile.bio}
+                </p>
+              )}
             </div>
           </div>
 
