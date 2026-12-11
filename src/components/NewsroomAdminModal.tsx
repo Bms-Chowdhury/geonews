@@ -86,6 +86,7 @@ import {
   saveAdSettings, 
   getCachedSiteSettings,
   saveSiteSettings,
+  DEFAULT_AUTHOR_PROFILE,
   signInWithSupabase, 
   signOutSupabase, 
   isSupabaseConfigured,
@@ -175,7 +176,7 @@ export const NewsroomAdminModal: React.FC<NewsroomAdminModalProps> = ({
   siteSettings,
   onUpdateSiteSettings
 }) => {
-  const [activeTab, setActiveTab] = useState<'dashboard' | 'articles' | 'media' | 'taxonomy' | 'users' | 'roles' | 'audit' | 'tests' | 'ads' | 'settings' | 'stealth' | 'sitemaps' | 'backup'>('dashboard');
+  const [activeTab, setActiveTab] = useState<'dashboard' | 'articles' | 'media' | 'taxonomy' | 'users' | 'roles' | 'audit' | 'tests' | 'ads' | 'settings' | 'author' | 'stealth' | 'sitemaps' | 'backup'>('dashboard');
   const [articlesList, setArticlesList] = useState<Post[]>([]);
   const [usersList, setUsersList] = useState<AppUser[]>([]);
   const [mediaList, setMediaList] = useState<MediaItem[]>([]);
@@ -199,14 +200,19 @@ export const NewsroomAdminModal: React.FC<NewsroomAdminModalProps> = ({
   const [copiedSitemapXml, setCopiedSitemapXml] = useState(false);
 
   // Site Settings (Title & Logo) State
-  const [siteForm, setSiteForm] = useState<SiteSettings>({ brandName: 'The GeoPacts', tagline: 'Modern Global News & Geopolitics Journal', logoUrl: '' });
+  const [siteForm, setSiteForm] = useState<SiteSettings>({ brandName: 'The GeoPacts', tagline: 'Modern Global News & Geopolitics Journal', logoUrl: '', author: DEFAULT_AUTHOR_PROFILE });
   const [isSavingSiteSettings, setIsSavingSiteSettings] = useState(false);
   const [isUploadingSiteLogo, setIsUploadingSiteLogo] = useState(false);
   const [siteSettingsMsg, setSiteSettingsMsg] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
+  // Author Profile State (stored in the same site settings form)
+  const [isSavingAuthorProfile, setIsSavingAuthorProfile] = useState(false);
+  const [isUploadingAuthorPhoto, setIsUploadingAuthorPhoto] = useState(false);
+  const [authorProfileMsg, setAuthorProfileMsg] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+
   // Keep the settings form in sync with the loaded site settings
   useEffect(() => {
-    if (siteSettings) setSiteForm(siteSettings);
+    if (siteSettings) setSiteForm({ ...siteSettings, author: siteSettings.author ?? DEFAULT_AUTHOR_PROFILE });
   }, [siteSettings]);
 
   const handleSaveSiteSettings = async () => {
@@ -217,7 +223,13 @@ export const NewsroomAdminModal: React.FC<NewsroomAdminModalProps> = ({
     }
     setIsSavingSiteSettings(true);
     setSiteSettingsMsg(null);
-    const payload: SiteSettings = { brandName, tagline: siteForm.tagline.trim(), logoUrl: siteForm.logoUrl.trim() };
+    const author = siteForm.author ?? DEFAULT_AUTHOR_PROFILE;
+    const payload: SiteSettings = {
+      brandName,
+      tagline: siteForm.tagline.trim(),
+      logoUrl: siteForm.logoUrl.trim(),
+      author: { name: author.name.trim(), role: author.role.trim(), bio: author.bio.trim(), photoUrl: author.photoUrl.trim() }
+    };
     const res = await saveSiteSettings(payload);
     setIsSavingSiteSettings(false);
     if (!res.success) {
@@ -250,6 +262,56 @@ export const NewsroomAdminModal: React.FC<NewsroomAdminModalProps> = ({
       setSiteSettingsMsg({ type: 'error', text: err?.message || (language === 'bn' ? 'লোগো আপলোড করা যায়নি।' : 'Logo upload failed.') });
     } finally {
       setIsUploadingSiteLogo(false);
+    }
+  };
+
+  const handleSaveAuthorProfile = async () => {
+    const author = siteForm.author ?? DEFAULT_AUTHOR_PROFILE;
+    const name = author.name.trim();
+    if (!name) {
+      setAuthorProfileMsg({ type: 'error', text: language === 'bn' ? 'লেখকের নাম খালি রাখা যাবে না।' : 'Author name cannot be empty.' });
+      return;
+    }
+    setIsSavingAuthorProfile(true);
+    setAuthorProfileMsg(null);
+    const payload: SiteSettings = {
+      brandName: siteForm.brandName.trim(),
+      tagline: siteForm.tagline.trim(),
+      logoUrl: siteForm.logoUrl.trim(),
+      author: { name, role: author.role.trim(), bio: author.bio.trim(), photoUrl: author.photoUrl.trim() }
+    };
+    const res = await saveSiteSettings(payload);
+    setIsSavingAuthorProfile(false);
+    if (!res.success) {
+      setAuthorProfileMsg({ type: 'error', text: res.error || (language === 'bn' ? 'সেভ করা যায়নি।' : 'Could not save author profile.') });
+      return;
+    }
+    onUpdateSiteSettings?.(res.data || payload);
+    setAuthorProfileMsg({ type: 'success', text: language === 'bn' ? 'লেখক পরিচিতি সেভ হয়েছে — আর্টিকেলে দেখাবে।' : 'Author profile saved — it now shows on articles.' });
+  };
+
+  const handleAuthorPhotoUpload = async (file: File) => {
+    if (!file) return;
+    setIsUploadingAuthorPhoto(true);
+    setAuthorProfileMsg(null);
+    try {
+      const optimized = await optimizeImage(file, { maxWidth: 512, quality: 0.85 });
+      const ext = (optimized.filename.split('.').pop() || 'webp').toLowerCase();
+      const storagePath = `author-assets/author-${Date.now()}.${ext}`;
+      const up = await uploadImageToSupabaseStorage(optimized.file, storagePath, {
+        filename: optimized.filename,
+        altText: 'Author profile photo',
+        mimeType: optimized.mimeType,
+        sizeBytes: optimized.compressedSize,
+        originalSize: optimized.originalSize
+      });
+      if (!up.success || !up.publicUrl) throw new Error(up.error || 'Photo upload failed.');
+      setSiteForm((prev) => ({ ...prev, author: { ...(prev.author ?? DEFAULT_AUTHOR_PROFILE), photoUrl: up.publicUrl } }));
+      setAuthorProfileMsg({ type: 'success', text: language === 'bn' ? 'ছবি আপলোড হয়েছে — সেভ করলে আর্টিকেলে দেখাবে।' : 'Photo uploaded — save to apply it on articles.' });
+    } catch (err: any) {
+      setAuthorProfileMsg({ type: 'error', text: err?.message || (language === 'bn' ? 'ছবি আপলোড করা যায়নি।' : 'Photo upload failed.') });
+    } finally {
+      setIsUploadingAuthorPhoto(false);
     }
   };
 
@@ -2016,6 +2078,18 @@ export const NewsroomAdminModal: React.FC<NewsroomAdminModalProps> = ({
             >
               <Settings className="w-4 h-4" />
               <span>{language === 'bn' ? 'টাইটেল ও লোগো' : 'Title & Logo'}</span>
+            </button>
+
+            <button
+              onClick={() => setActiveTab('author')}
+              className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs font-bold transition-colors ${
+                activeTab === 'author'
+                  ? 'bg-slate-900 text-white shadow-sm'
+                  : 'text-slate-600 dark:text-slate-400 hover:bg-slate-200 dark:hover:bg-slate-800'
+              }`}
+            >
+              <Users className="w-4 h-4" />
+              <span>{language === 'bn' ? 'লেখক পরিচিতি' : 'Author Profile'}</span>
             </button>
 
             {/* SECURITY TESTS & VERIFICATION MATRIX */}
@@ -5758,6 +5832,167 @@ ON CONFLICT (id) DO UPDATE SET role = EXCLUDED.role;`}
                   >
                     <Check className="w-4 h-4" />
                     {isSavingSiteSettings ? (language === 'bn' ? 'সেভ হচ্ছে…' : 'Saving…') : (language === 'bn' ? 'সেভ করুন' : 'Save Settings')}
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* 9c. AUTHOR PROFILE */}
+            {activeTab === 'author' && (
+              <div className="space-y-6">
+                {/* Header Card */}
+                <div className="bg-slate-900 text-white rounded-2xl p-5 sm:p-6 border border-slate-800 shadow-xl relative overflow-hidden">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 relative z-10">
+                    <div className="flex items-center gap-3.5">
+                      <div className="w-12 h-12 rounded-xl bg-slate-600/20 border border-slate-500/30 flex items-center justify-center text-slate-300 shrink-0">
+                        <Users className="w-6 h-6" />
+                      </div>
+                      <div>
+                        <h3 className="text-base sm:text-lg font-black tracking-wide">
+                          {language === 'bn' ? 'লেখক পরিচিতি' : 'Author Profile'}
+                        </h3>
+                        <p className="text-xs text-slate-400 mt-1 max-w-xl">
+                          {language === 'bn'
+                            ? 'লেখকের ছবি, নাম ও পরিচিতি বদলান — সেভ করলেই প্রতিটা আর্টিকেলে দেখাবে। বাকি কিছু বদলাবে না।'
+                            : 'Change the author photo, name and bio — saving updates every article. Nothing else changes.'}
+                        </p>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                {!isSuperAdmin && (
+                  <div className="p-4 rounded-xl border border-amber-300 bg-amber-50 dark:bg-amber-950/40 dark:border-amber-800 text-sm text-amber-800 dark:text-amber-200 flex items-start gap-2">
+                    <AlertTriangle className="w-4 h-4 mt-0.5 shrink-0" />
+                    <span>{language === 'bn' ? 'শুধু SuperAdmin লেখক পরিচিতি বদলাতে পারবেন।' : 'Only a SuperAdmin can change the author profile.'}</span>
+                  </div>
+                )}
+
+                {/* Author Name & Role */}
+                <div className="p-5 bg-slate-50 dark:bg-slate-800/60 rounded-2xl border border-gray-200 dark:border-slate-700/60 space-y-4">
+                  <div className="space-y-3">
+                    <label className="block text-sm font-bold text-slate-900 dark:text-white">
+                      {language === 'bn' ? 'লেখকের নাম' : 'Author Name'}
+                    </label>
+                    <input
+                      type="text"
+                      value={siteForm.author?.name ?? ''}
+                      disabled={!isSuperAdmin}
+                      onChange={(e) => setSiteForm((prev) => ({ ...prev, author: { ...(prev.author ?? DEFAULT_AUTHOR_PROFILE), name: e.target.value } }))}
+                      placeholder="Farhan Rahman"
+                      className="w-full px-3 py-2.5 rounded-xl border border-gray-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-sm font-semibold text-slate-900 dark:text-white outline-none focus:ring-2 focus:ring-slate-500 disabled:opacity-50"
+                    />
+                  </div>
+                  <div className="space-y-3">
+                    <label className="block text-sm font-bold text-slate-900 dark:text-white">
+                      {language === 'bn' ? 'পদবি' : 'Role'}
+                    </label>
+                    <input
+                      type="text"
+                      value={siteForm.author?.role ?? ''}
+                      disabled={!isSuperAdmin}
+                      onChange={(e) => setSiteForm((prev) => ({ ...prev, author: { ...(prev.author ?? DEFAULT_AUTHOR_PROFILE), role: e.target.value } }))}
+                      placeholder="Editor, The GeoPacts"
+                      className="w-full px-3 py-2.5 rounded-xl border border-gray-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-sm font-semibold text-slate-900 dark:text-white outline-none focus:ring-2 focus:ring-slate-500 disabled:opacity-50"
+                    />
+                  </div>
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                    {language === 'bn' ? 'এই নাম ও পদবিই প্রতিটা আর্টিকেলের লেখক লাইনে দেখাবে।' : 'This name and role show in the byline of every article.'}
+                  </p>
+                </div>
+
+                {/* Author Bio */}
+                <div className="p-5 bg-slate-50 dark:bg-slate-800/60 rounded-2xl border border-gray-200 dark:border-slate-700/60 space-y-3">
+                  <label className="block text-sm font-bold text-slate-900 dark:text-white">
+                    {language === 'bn' ? 'পরিচিতি (Bio)' : 'Bio'}
+                  </label>
+                  <textarea
+                    value={siteForm.author?.bio ?? ''}
+                    disabled={!isSuperAdmin}
+                    onChange={(e) => setSiteForm((prev) => ({ ...prev, author: { ...(prev.author ?? DEFAULT_AUTHOR_PROFILE), bio: e.target.value } }))}
+                    placeholder="Farhan Rahman writes on geopolitics, diplomacy and conflict for The GeoPacts."
+                    rows={4}
+                    className="w-full px-3 py-2.5 rounded-xl border border-gray-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-sm text-slate-900 dark:text-white outline-none focus:ring-2 focus:ring-slate-500 disabled:opacity-50"
+                  />
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                    {language === 'bn' ? 'আর্টিকেলের শেষে লেখক বাক্সে এই পরিচিতি দেখাবে।' : 'This bio shows in the author box at the end of every article.'}
+                  </p>
+                </div>
+
+                {/* Author Photo */}
+                <div className="p-5 bg-slate-50 dark:bg-slate-800/60 rounded-2xl border border-gray-200 dark:border-slate-700/60 space-y-3">
+                  <label className="block text-sm font-bold text-slate-900 dark:text-white">
+                    {language === 'bn' ? 'প্রোফাইল ছবি' : 'Profile Photo'}
+                  </label>
+                  <div className="flex items-center gap-4">
+                    <div className="w-16 h-16 rounded-full border border-gray-300 dark:border-slate-600 bg-white flex items-center justify-center overflow-hidden shrink-0">
+                      {siteForm.author?.photoUrl ? (
+                        <img src={siteForm.author.photoUrl} alt="Author profile photo preview" className="w-full h-full object-cover" />
+                      ) : (
+                        <span className="text-lg font-black text-slate-400">
+                          {(siteForm.author?.name || 'F').trim().split(/\s+/).map((w) => w[0]).slice(0, 2).join('').toUpperCase()}
+                        </span>
+                      )}
+                    </div>
+                    <div className="flex-1 space-y-2">
+                      <input
+                        type="text"
+                        value={siteForm.author?.photoUrl ?? ''}
+                        disabled={!isSuperAdmin}
+                        onChange={(e) => setSiteForm((prev) => ({ ...prev, author: { ...(prev.author ?? DEFAULT_AUTHOR_PROFILE), photoUrl: e.target.value } }))}
+                        placeholder="https://... (or upload a file below)"
+                        className="w-full px-3 py-2 rounded-xl border border-gray-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-sm text-slate-900 dark:text-white outline-none focus:ring-2 focus:ring-slate-500 disabled:opacity-50"
+                      />
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <label className={`inline-flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-bold cursor-pointer ${isSuperAdmin ? 'bg-slate-900 text-white hover:bg-slate-700' : 'bg-slate-300 text-slate-500 cursor-not-allowed'}`}>
+                          <Upload className="w-3.5 h-3.5" />
+                          {isUploadingAuthorPhoto ? (language === 'bn' ? 'আপলোড হচ্ছে…' : 'Uploading…') : (language === 'bn' ? 'ছবি আপলোড করুন' : 'Upload Photo')}
+                          <input
+                            type="file"
+                            accept="image/*"
+                            className="hidden"
+                            disabled={!isSuperAdmin || isUploadingAuthorPhoto}
+                            onChange={(e) => {
+                              const f = e.target.files?.[0];
+                              if (f) void handleAuthorPhotoUpload(f);
+                              e.target.value = '';
+                            }}
+                          />
+                        </label>
+                        {siteForm.author?.photoUrl && (
+                          <button
+                            type="button"
+                            disabled={!isSuperAdmin}
+                            onClick={() => setSiteForm((prev) => ({ ...prev, author: { ...(prev.author ?? DEFAULT_AUTHOR_PROFILE), photoUrl: '' } }))}
+                            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold border border-gray-300 dark:border-slate-600 text-slate-600 dark:text-slate-300 hover:bg-white dark:hover:bg-slate-800 disabled:opacity-50"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                            {language === 'bn' ? 'ছবি সরান' : 'Remove Photo'}
+                          </button>
+                        )}
+                      </div>
+                      <p className="text-xs text-slate-500 dark:text-slate-400">
+                        {language === 'bn' ? 'বর্গাকার ছবি ভালো দেখায়। খালি রাখলে নামের প্রথম অক্ষর দেখাবে।' : 'A square photo looks best. Leave empty to show the name initials.'}
+                      </p>
+                    </div>
+                  </div>
+                </div>
+
+                {authorProfileMsg && (
+                  <div className={`p-3.5 rounded-xl border text-sm font-semibold ${authorProfileMsg.type === 'success' ? 'border-emerald-300 bg-emerald-50 text-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-200 dark:border-emerald-800' : 'border-red-300 bg-red-50 text-red-800 dark:bg-red-950/40 dark:text-red-200 dark:border-red-800'}`}>
+                    {authorProfileMsg.text}
+                  </div>
+                )}
+
+                <div className="flex justify-end">
+                  <button
+                    type="button"
+                    disabled={!isSuperAdmin || isSavingAuthorProfile}
+                    onClick={() => void handleSaveAuthorProfile()}
+                    className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-slate-900 text-white text-sm font-bold hover:bg-slate-700 disabled:opacity-50"
+                  >
+                    <Check className="w-4 h-4" />
+                    {isSavingAuthorProfile ? (language === 'bn' ? 'সেভ হচ্ছে…' : 'Saving…') : (language === 'bn' ? 'সেভ করুন' : 'Save Profile')}
                   </button>
                 </div>
               </div>
