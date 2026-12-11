@@ -1,5 +1,13 @@
 {
   "version": 1,
-  "include": ["/article/*", "/api/*", "/sitemap.xml", "/news-sitemap.xml", "/feed.xml", "/robots.txt"],
+  "include": [
+    "/",
+    "/article/*",
+    "/api/*",
+    "/sitemap.xml",
+    "/news-sitemap.xml",
+    "/feed.xml",
+    "/robots.txt"
+  ],
   "exclude": []
 }
