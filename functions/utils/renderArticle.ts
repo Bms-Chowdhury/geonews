@@ -270,14 +270,48 @@ export async function handleArticlePrerender(
     }
   }
 
+  // Author profile from site_settings (config.author), mirroring the
+  // frontend byline/author box so crawlers and readers see one author.
+  // Falls back to the same defaults as src/lib/supabase.ts.
+  let authorProfile = {
+    name: 'Farhan Rahman',
+    role: 'Editor, The GeoPacts',
+    photoUrl: ''
+  };
+  if (supabaseUrl && supabaseKey) {
+    try {
+      const settingsClient = createClient(supabaseUrl, supabaseKey);
+      const { data: settings } = await settingsClient
+        .from('site_settings')
+        .select('config')
+        .eq('id', 'primary')
+        .maybeSingle();
+      const config = settings
+        ? (typeof settings.config === 'string' ? JSON.parse(settings.config) : settings.config) || {}
+        : {};
+      const raw = config.author;
+      if (raw && typeof raw === 'object') {
+        const name = typeof raw.name === 'string' ? raw.name.trim() : '';
+        authorProfile = {
+          name: name || authorProfile.name,
+          role: typeof raw.role === 'string' ? raw.role.trim() : '',
+          photoUrl: typeof (raw.photo_url ?? raw.photoUrl) === 'string'
+            ? (raw.photo_url ?? raw.photoUrl).trim()
+            : ''
+        };
+      }
+    } catch (err) {
+      console.warn('[renderArticle] Author profile query failed, using defaults:', err);
+    }
+  }
+
   // Map database record to canonical article fields matching supabase-schema.sql
   let resolvedArticle: any = null;
 
   if (article) {
-    const authorObj = typeof article.author === 'object' && article.author !== null ? article.author : {};
-    const authorName = authorObj.name || 'The GeoPacts Intelligence Team';
-    const authorRole = authorObj.role || 'Staff Writer';
-    const authorAvatar = authorObj.avatar || `${siteUrl}/logo.png`;
+    const authorName = authorProfile.name;
+    const authorRole = authorProfile.role || 'Editor, The GeoPacts';
+    const authorAvatar = authorProfile.photoUrl || `${siteUrl}/logo.png`;
 
     const title = article.seo_title || article.title || 'The GeoPacts';
     const description = article.seo_description || article.excerpt || '';
@@ -359,7 +393,9 @@ export async function handleArticlePrerender(
     'author': {
       '@type': 'Person',
       'name': resolvedArticle.authorName,
-      'url': authorUrl
+      'url': authorUrl,
+      'jobTitle': resolvedArticle.authorRole,
+      ...(authorProfile.photoUrl ? { 'image': authorProfile.photoUrl } : {})
     },
     'publisher': {
       '@type': 'Organization',
