@@ -25,7 +25,7 @@ export const onRequest: PagesFunction<Env> = async (context) => {
     const supabase = createClient(supabaseUrl, supabaseKey);
     const { data, error } = await supabase
       .from('articles')
-      .select('id, slug, updated_at, published_at')
+      .select('id, slug, title, featured_image, og_image, image_url, updated_at, published_at')
       .eq('status', 'published')
       .order('published_at', { ascending: false });
 
@@ -67,28 +67,45 @@ export const onRequest: PagesFunction<Env> = async (context) => {
     priority: '0.8'
   }));
 
-  const todayIso = new Date().toISOString().split('T')[0];
-  const articleEntries = dynamicArticles.map((art) => ({
-    loc: `${siteUrl}/article/${art.slug || art.id}`,
-    changefreq: 'weekly',
-    priority: '0.9',
-    lastmod: (art.updated_at || art.published_at || todayIso).split('T')[0]
-  }));
+  const escapeXml = (value: string) =>
+    value
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&apos;');
 
-  const allEntries: Array<{ loc: string; changefreq: string; priority: string; lastmod?: string }> = [
-    ...staticPages,
-    ...categoryEntries,
-    ...articleEntries
-  ];
+  const todayIso = new Date().toISOString().split('T')[0];
+  const articleEntries = dynamicArticles.map((art) => {
+    const image = art.featured_image || art.og_image || art.image_url || '';
+    return {
+      loc: `${siteUrl}/article/${art.slug || art.id}`,
+      changefreq: 'weekly',
+      priority: '0.9',
+      lastmod: (art.updated_at || art.published_at || todayIso).split('T')[0],
+      image: typeof image === 'string' && image.startsWith('http') ? image : '',
+      imageTitle: typeof art.title === 'string' ? art.title : ''
+    };
+  });
+
+  const allEntries: Array<{
+    loc: string;
+    changefreq: string;
+    priority: string;
+    lastmod?: string;
+    image?: string;
+    imageTitle?: string;
+  }> = [...staticPages, ...categoryEntries, ...articleEntries];
 
   const xml = `<?xml version="1.0" encoding="UTF-8"?>
-<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"
+        xmlns:image="http://www.google.com/schemas/sitemap-image/1.1">
 ${allEntries
   .map(
     (item) => `  <url>
-    <loc>${item.loc}</loc>${item.lastmod ? `\n    <lastmod>${item.lastmod}</lastmod>` : ''}
+    <loc>${escapeXml(item.loc)}</loc>${item.lastmod ? `\n    <lastmod>${item.lastmod}</lastmod>` : ''}
     <changefreq>${item.changefreq}</changefreq>
-    <priority>${item.priority}</priority>
+    <priority>${item.priority}</priority>${item.image ? `\n    <image:image>\n      <image:loc>${escapeXml(item.image)}</image:loc>${item.imageTitle ? `\n      <image:title>${escapeXml(item.imageTitle)}</image:title>` : ''}\n    </image:image>` : ''}
   </url>`
   )
   .join('\n')}
