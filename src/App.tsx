@@ -47,6 +47,7 @@ import {
   resetDefaultHead
 } from './utils/headManager';
 import { validateAdSnippet, isAllowedAdScriptUrl } from './lib/allowlist';
+import { trackPageview } from './lib/visitorStats';
 
 // High-performance code-splitting: Lazy load modals & standalone pages
 const ArticleReaderModal = React.lazy(() => import('./components/ArticleReaderModal').then(m => ({ default: m.ArticleReaderModal })));
@@ -508,7 +509,10 @@ export default function App() {
   };
 
   const handleOpenArticle = useCallback(async (post: Post) => {
-    // Increment view count locally in client state (Rule 4: ZERO Supabase writes for pageviews!)
+    // Visitor stats (owner-approved 2026-12-14, supersedes the old
+    // zero-writes rule): one deduped beacon per article per session.
+    if (post.slug) trackPageview(post.slug);
+    // Increment view count locally in client state
     setPosts((prev) =>
       prev.map((p) => (p.id === post.id ? { ...p, views: p.views + 1 } : p))
     );
@@ -561,6 +565,13 @@ export default function App() {
       resetDefaultHead();
     }
     window.scrollTo({ top: 0, behavior: 'smooth' });
+  }, []);
+
+  // Homepage visitor beacon (once per session, deduped in trackPageview)
+  useEffect(() => {
+    if (typeof window !== 'undefined' && (window.location.pathname === '/' || window.location.pathname === '')) {
+      trackPageview(null);
+    }
   }, []);
 
   // Deep-link synchronizer for direct URLs (/about, /category/:slug, /author/:name, /editorial-policy, /contact, /privacy-policy, /terms-conditions, /article/:slug)
@@ -672,6 +683,7 @@ export default function App() {
 
         // Safeguard: only show if published
         if (matched && (!matched.status || matched.status === 'published')) {
+          if (matched.slug) trackPageview(matched.slug);
           setActiveArticle(matched);
           setActivePage('home');
           updateArticleHead(matched);
