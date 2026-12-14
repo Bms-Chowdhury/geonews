@@ -138,6 +138,7 @@ import { FeaturedImageSection } from './FeaturedImageSection';
 import { optimizeImage, uploadImageToSupabaseStorage } from '../lib/imageOptimizer';
 import { ArticleSeoPanel } from './ArticleSeoPanel';
 import { analyzeArticleSeo, slugify } from '../utils/seoHelpers';
+import { fetchVisitorStats, rangoonDayKey, VisitorStatsMap } from '../lib/visitorStats';
 
 interface NewsroomAdminModalProps {
   isOpen: boolean;
@@ -176,7 +177,7 @@ export const NewsroomAdminModal: React.FC<NewsroomAdminModalProps> = ({
   siteSettings,
   onUpdateSiteSettings
 }) => {
-  const [activeTab, setActiveTab] = useState<'dashboard' | 'articles' | 'media' | 'taxonomy' | 'users' | 'roles' | 'audit' | 'tests' | 'ads' | 'settings' | 'author' | 'stealth' | 'sitemaps' | 'backup'>('dashboard');
+  const [activeTab, setActiveTab] = useState<'dashboard' | 'stats' | 'articles' | 'media' | 'taxonomy' | 'users' | 'roles' | 'audit' | 'tests' | 'ads' | 'settings' | 'author' | 'stealth' | 'sitemaps' | 'backup'>('dashboard');
   const [articlesList, setArticlesList] = useState<Post[]>([]);
   const [usersList, setUsersList] = useState<AppUser[]>([]);
   const [mediaList, setMediaList] = useState<MediaItem[]>([]);
@@ -214,6 +215,22 @@ export const NewsroomAdminModal: React.FC<NewsroomAdminModalProps> = ({
   useEffect(() => {
     if (siteSettings) setSiteForm({ ...siteSettings, author: siteSettings.author ?? DEFAULT_AUTHOR_PROFILE });
   }, [siteSettings]);
+
+  // Visitor Stats tab (own counter; counts start 2026-12-14)
+  const [visitorStats, setVisitorStats] = useState<VisitorStatsMap>({});
+  const [isLoadingStats, setIsLoadingStats] = useState(false);
+  useEffect(() => {
+    if (activeTab !== 'stats') return;
+    let cancelled = false;
+    setIsLoadingStats(true);
+    fetchVisitorStats().then((stats) => {
+      if (!cancelled) {
+        setVisitorStats(stats);
+        setIsLoadingStats(false);
+      }
+    });
+    return () => { cancelled = true; };
+  }, [activeTab]);
 
   const handleSaveSiteSettings = async () => {
     const brandName = siteForm.brandName.trim();
@@ -1940,6 +1957,18 @@ export const NewsroomAdminModal: React.FC<NewsroomAdminModalProps> = ({
             </button>
 
             <button
+              onClick={() => setActiveTab('stats')}
+              className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs font-bold transition-colors ${
+                activeTab === 'stats'
+                  ? 'bg-slate-900 dark:bg-white text-white dark:text-slate-900 shadow-sm'
+                  : 'text-slate-600 dark:text-slate-400 hover:bg-slate-200 dark:hover:bg-slate-800'
+              }`}
+            >
+              <BarChart3 className="w-4 h-4" />
+              <span>{language === 'bn' ? 'ভিজিটর পরিসংখ্যান' : 'Visitor Stats'}</span>
+            </button>
+
+            <button
               onClick={() => setActiveTab('articles')}
               className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs font-bold transition-colors ${
                 activeTab === 'articles'
@@ -2308,6 +2337,114 @@ export const NewsroomAdminModal: React.FC<NewsroomAdminModalProps> = ({
                 </div>
               </div>
             )}
+
+            {/* VISITOR STATS TAB (own counter, counts from 2026-12-14) */}
+            {activeTab === 'stats' && (() => {
+              const sumDays = (days: number) => {
+                let total = 0;
+                for (let i = 0; i < days; i++) total += visitorStats[rangoonDayKey(-i)]?.total || 0;
+                return total;
+              };
+              const today = visitorStats[rangoonDayKey(0)];
+              const last7 = Array.from({ length: 7 }, (_, i) => {
+                const day = rangoonDayKey(-i);
+                return { day, total: visitorStats[day]?.total || 0, home: visitorStats[day]?.home || 0 };
+              });
+              const articleTotals = new Map<string, number>();
+              Object.values(visitorStats).forEach((d) => {
+                Object.entries(d.articles).forEach(([slug, n]) => {
+                  articleTotals.set(slug, (articleTotals.get(slug) || 0) + (Number(n) || 0));
+                });
+              });
+              const titleFor = (slug: string) =>
+                articlesList.find((a) => a.slug === slug)?.title || slug;
+              const topArticles = Array.from(articleTotals.entries())
+                .sort((a, b) => b[1] - a[1])
+                .slice(0, 15);
+              const cards = [
+                { label: language === 'bn' ? 'আজকের ভিজিট' : 'Visits today', value: today?.total || 0 },
+                { label: language === 'bn' ? 'শেষ ৭ দিন' : 'Last 7 days', value: sumDays(7) },
+                { label: language === 'bn' ? 'শেষ ৩০ দিন' : 'Last 30 days', value: sumDays(30) },
+                { label: language === 'bn' ? 'আজ হোমপেজ' : 'Homepage today', value: today?.home || 0 }
+              ];
+              return (
+                <div className="space-y-6">
+                  <div>
+                    <h3 className="text-base font-bold text-slate-900 dark:text-white">
+                      {language === 'bn' ? 'ভিজিটর পরিসংখ্যান' : 'Visitor Stats'}
+                    </h3>
+                    <p className="text-xs text-slate-500">
+                      {language === 'bn'
+                        ? 'নিজস্ব counter — গোনা শুরু ১৪ ডিসেম্বর ২০২৬ থেকে, আগের data নেই। প্রতি session-এ এক article একবার গোনা হয়; bot ও admin preview বাদ।'
+                        : 'Own counter — counting started 14 December 2026, no historical data. One count per article per session; bots and admin preview excluded.'}
+                    </p>
+                  </div>
+                  {isLoadingStats ? (
+                    <p className="text-xs text-slate-500">{language === 'bn' ? 'লোড হচ্ছে…' : 'Loading…'}</p>
+                  ) : (
+                    <>
+                      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+                        {cards.map((c) => (
+                          <div key={c.label} className="p-4 rounded-xl border border-gray-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-900/40">
+                            <div className="text-2xl font-extrabold text-slate-900 dark:text-white">{c.value.toLocaleString()}</div>
+                            <div className="text-[11px] font-semibold text-slate-500 mt-1">{c.label}</div>
+                          </div>
+                        ))}
+                      </div>
+                      <div>
+                        <h4 className="text-xs font-bold text-slate-900 dark:text-white mb-2">
+                          {language === 'bn' ? 'সবচেয়ে বেশি পড়া article' : 'Most-read articles'}
+                        </h4>
+                        {topArticles.length === 0 ? (
+                          <p className="text-xs text-slate-500">
+                            {language === 'bn' ? 'এখনো কোনো article view গোনা হয়নি।' : 'No article views counted yet.'}
+                          </p>
+                        ) : (
+                          <div className="overflow-x-auto rounded-xl border border-gray-200 dark:border-slate-800">
+                            <table className="w-full text-xs">
+                              <thead>
+                                <tr className="bg-slate-50 dark:bg-slate-900/60 text-left text-slate-500">
+                                  <th className="px-3 py-2 font-bold">#</th>
+                                  <th className="px-3 py-2 font-bold">{language === 'bn' ? 'Article' : 'Article'}</th>
+                                  <th className="px-3 py-2 font-bold text-right">{language === 'bn' ? 'আজ' : 'Today'}</th>
+                                  <th className="px-3 py-2 font-bold text-right">{language === 'bn' ? 'মোট' : 'Total'}</th>
+                                </tr>
+                              </thead>
+                              <tbody>
+                                {topArticles.map(([slug, total], i) => (
+                                  <tr key={slug} className="border-t border-gray-100 dark:border-slate-800">
+                                    <td className="px-3 py-2 text-slate-400">{i + 1}</td>
+                                    <td className="px-3 py-2 font-semibold text-slate-800 dark:text-slate-200">{titleFor(slug)}</td>
+                                    <td className="px-3 py-2 text-right text-slate-600 dark:text-slate-400">{(today?.articles[slug] || 0).toLocaleString()}</td>
+                                    <td className="px-3 py-2 text-right font-bold text-slate-900 dark:text-white">{total.toLocaleString()}</td>
+                                  </tr>
+                                ))}
+                              </tbody>
+                            </table>
+                          </div>
+                        )}
+                      </div>
+                      <div>
+                        <h4 className="text-xs font-bold text-slate-900 dark:text-white mb-2">
+                          {language === 'bn' ? 'দিন অনুযায়ী (শেষ ৭ দিন)' : 'By day (last 7 days)'}
+                        </h4>
+                        <div className="space-y-1">
+                          {last7.map((d) => (
+                            <div key={d.day} className="flex items-center justify-between text-xs px-3 py-2 rounded-lg bg-slate-50/60 dark:bg-slate-900/40 border border-gray-100 dark:border-slate-800">
+                              <span className="font-semibold text-slate-700 dark:text-slate-300">{d.day}</span>
+                              <span className="text-slate-500">
+                                {language === 'bn' ? 'মোট' : 'Total'} <strong className="text-slate-900 dark:text-white">{d.total.toLocaleString()}</strong>
+                                {' · '}{language === 'bn' ? 'হোমপেজ' : 'Home'} {d.home.toLocaleString()}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    </>
+                  )}
+                </div>
+              );
+            })()}
 
             {/* 2. ARTICLES & EDITORIAL TAB */}
             {activeTab === 'articles' && (
