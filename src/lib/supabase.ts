@@ -925,11 +925,21 @@ export async function saveSiteSettings(newSettings: SiteSettings): Promise<Supab
   }
 
   try {
+    // Merge with the existing config so other keys (e.g. visitor
+    // config.stats) are never wiped by a settings save.
+    const { data: existing } = await supabase
+      .from('site_settings')
+      .select('config')
+      .eq('id', 'primary')
+      .maybeSingle();
+    const existingConfig =
+      (typeof existing?.config === 'string' ? JSON.parse(existing.config) : existing?.config) || {};
     const { error } = await supabase.from('site_settings').upsert({
       id: 'primary',
       brand_name: newSettings.brandName,
       tagline: newSettings.tagline,
       config: {
+        ...existingConfig,
         logo_url: newSettings.logoUrl,
         author: {
           name: (newSettings.author?.name || DEFAULT_AUTHOR_PROFILE.name).trim(),
