@@ -496,6 +496,69 @@ export function mapPostToRow(post: Post) {
     row.category_id = Number(post.categorySlug);
   }
 
+  // Preserve the remaining article fields when they are present on the Post
+  // (e.g. backup upload/restore). Only fields actually present are sent, so a
+  // partial save never wipes existing values in the database. Column names
+  // match ARTICLE_DETAIL_FIELDS above, which are read back from production.
+  const optionalFields: Array<[keyof Post, string]> = [
+    ['titleBn', 'title_bn'],
+    ['excerptBn', 'excerpt_bn'],
+    ['contentBn', 'content_bn'],
+    ['category', 'category'],
+    ['categoryBn', 'category_bn'],
+    ['date', 'date'],
+    ['dateBn', 'date_bn'],
+    ['readTime', 'read_time'],
+    ['imageUrl', 'image_url'],
+    ['videoUrl', 'video_url'],
+    ['seoTitle', 'seo_title'],
+    ['seoDescription', 'seo_description'],
+    ['canonicalUrl', 'canonical_url'],
+    ['altText', 'alt_text'],
+    ['caption', 'caption'],
+    ['credit', 'credit'],
+    ['focusKeyword', 'focus_keyword'],
+    ['ogTitle', 'og_title'],
+    ['ogDescription', 'og_description'],
+    ['ogImage', 'og_image']
+  ];
+  for (const [postKey, column] of optionalFields) {
+    const value = post[postKey];
+    // mapRowToPost falls back to the excerpt when content_bn is empty; never
+    // write that fallback back over a real Bengali body.
+    if (postKey === 'contentBn' && (value === post.excerpt || value === post.excerptBn)) {
+      continue;
+    }
+    if (typeof value === 'string' && value !== '') {
+      row[column] = postKey === 'contentBn' ? sanitizeArticleHtml(value) : value;
+    }
+  }
+  if (post.categorySlug && !/^\d+$/.test(post.categorySlug)) {
+    row.category_slug = post.categorySlug;
+  }
+  if (Array.isArray(post.tags) && post.tags.length > 0) {
+    row.tags = post.tags;
+  }
+  if (Array.isArray(post.secondaryKeywords) && post.secondaryKeywords.length > 0) {
+    row.secondary_keywords = post.secondaryKeywords;
+  }
+  if (post.author && typeof post.author === 'object' && post.author.name) {
+    row.author = post.author;
+  }
+  const booleanFields: Array<[keyof Post, string]> = [
+    ['isBreaking', 'is_breaking'],
+    ['isFeatured', 'is_featured'],
+    ['isTrending', 'is_trending'],
+    ['isEditorsPick', 'is_editors_pick'],
+    ['robotsIndex', 'robots_index'],
+    ['robotsFollow', 'robots_follow']
+  ];
+  for (const [postKey, column] of booleanFields) {
+    if (typeof post[postKey] === 'boolean') {
+      row[column] = post[postKey];
+    }
+  }
+
   return row;
 }
 
