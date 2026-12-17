@@ -101,6 +101,7 @@ import {
   getCachedCategories,
   getCachedArticles,
   fetchArticlesFromSupabase,
+  fetchAllArticlesForBackup,
   fetchArticleByIdOrSlugFromSupabase,
   createArticleInSupabase,
   updateArticleInSupabase,
@@ -355,11 +356,37 @@ export const NewsroomAdminModal: React.FC<NewsroomAdminModalProps> = ({
   };
 
   // Content Backup Actions
-  const handleDownloadFullBackup = () => {
+  // The Dashboard list only holds the latest 50 articles, so backup/export
+  // first fetch ALL articles from Supabase (paginated, every status). If that
+  // fetch fails we show the error and download nothing — never a partial file
+  // presented as a full backup.
+  const fetchAllArticlesForExport = async () => {
+    setBackupStatusMsg({
+      type: 'info',
+      text: language === 'bn'
+        ? 'সব আর্টিকেল আনা হচ্ছে ব্যাকআপের জন্য…'
+        : 'Fetching all articles for backup…'
+    });
+    const result = await fetchAllArticlesForBackup((fetched, total) => {
+      setBackupStatusMsg({
+        type: 'info',
+        text: language === 'bn'
+          ? `সব আর্টিকেল আনা হচ্ছে ব্যাকআপের জন্য… ${fetched}${total ? `/${total}` : ''}টি`
+          : `Fetching all articles for backup… ${fetched}${total ? `/${total}` : ''}`
+      });
+    });
+    if (!result.success || !result.data) {
+      throw new Error(result.error || 'Failed to fetch all articles');
+    }
+    return result.data;
+  };
+
+  const handleDownloadFullBackup = async () => {
     try {
       setIsProcessingBackup(true);
+      const allArticles = await fetchAllArticlesForExport();
       const res = downloadFullContentBackup({
-        articles: articlesList,
+        articles: allArticles,
         categories: categoriesList,
         media: mediaList,
         adSettings: adSettingsState,
@@ -370,10 +397,10 @@ export const NewsroomAdminModal: React.FC<NewsroomAdminModalProps> = ({
       setBackupStatusMsg({
         type: 'success',
         text: language === 'bn'
-          ? `সম্পূর্ণ কন্টেন্ট ব্যাকআপ ডাউনলোড শুরু হয়েছে (${res.filename})`
-          : `Full newsroom backup archive successfully generated (${res.filename})`
+          ? `সম্পূর্ণ ব্যাকআপ ডাউনলোড হয়েছে — সব ${allArticles.length}টি আর্টিকেলসহ (${res.filename})`
+          : `Full backup downloaded with all ${allArticles.length} articles (${res.filename})`
       });
-      setTimeout(() => setBackupStatusMsg(null), 6000);
+      setTimeout(() => setBackupStatusMsg(null), 8000);
     } catch (err: any) {
       setBackupStatusMsg({
         type: 'error',
@@ -384,33 +411,41 @@ export const NewsroomAdminModal: React.FC<NewsroomAdminModalProps> = ({
     }
   };
 
-  const handleDownloadArticlesCsv = () => {
+  const handleDownloadArticlesCsv = async () => {
     try {
-      const res = downloadArticlesCsv(articlesList);
+      setIsProcessingBackup(true);
+      const allArticles = await fetchAllArticlesForExport();
+      const res = downloadArticlesCsv(allArticles);
       setBackupStatusMsg({
         type: 'success',
         text: language === 'bn'
-          ? `${res.count}টি আর্টিকেলের এক্সেল CSV ফাইল প্রস্তুত হয়েছে (${res.filename})`
-          : `Exported ${res.count} articles to CSV (${res.filename})`
+          ? `সব ${res.count}টি আর্টিকেলের এক্সেল CSV ফাইল প্রস্তুত হয়েছে (${res.filename})`
+          : `Exported all ${res.count} articles to CSV (${res.filename})`
       });
       setTimeout(() => setBackupStatusMsg(null), 5000);
     } catch (err: any) {
       setBackupStatusMsg({ type: 'error', text: err?.message || 'CSV export failed' });
+    } finally {
+      setIsProcessingBackup(false);
     }
   };
 
-  const handleDownloadArticlesJson = () => {
+  const handleDownloadArticlesJson = async () => {
     try {
-      const res = downloadArticlesJson(articlesList);
+      setIsProcessingBackup(true);
+      const allArticles = await fetchAllArticlesForExport();
+      const res = downloadArticlesJson(allArticles);
       setBackupStatusMsg({
         type: 'success',
         text: language === 'bn'
-          ? `${res.count}টি আর্টিকেলের JSON ব্যাকআপ ডাউনলোড হয়েছে`
-          : `Exported ${res.count} articles as JSON`
+          ? `সব ${res.count}টি আর্টিকেলের JSON ব্যাকআপ ডাউনলোড হয়েছে`
+          : `Exported all ${res.count} articles as JSON`
       });
       setTimeout(() => setBackupStatusMsg(null), 5000);
     } catch (err: any) {
       setBackupStatusMsg({ type: 'error', text: err?.message || 'JSON export failed' });
+    } finally {
+      setIsProcessingBackup(false);
     }
   };
 
@@ -2582,6 +2617,7 @@ export const NewsroomAdminModal: React.FC<NewsroomAdminModalProps> = ({
                     <button
                       type="button"
                       onClick={handleDownloadArticlesCsv}
+                        disabled={isProcessingBackup}
                       title="Export all articles to Excel CSV with Bengali UTF-8 support"
                       className="flex items-center gap-1.5 px-3 py-2 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-semibold rounded-lg border border-gray-300 dark:border-slate-700 shadow-xs cursor-pointer"
                     >
@@ -2592,6 +2628,7 @@ export const NewsroomAdminModal: React.FC<NewsroomAdminModalProps> = ({
                     <button
                       type="button"
                       onClick={handleDownloadArticlesJson}
+                        disabled={isProcessingBackup}
                       title="Download articles backup JSON"
                       className="flex items-center gap-1.5 px-3 py-2 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-semibold rounded-lg border border-gray-300 dark:border-slate-700 shadow-xs cursor-pointer"
                     >
@@ -6514,6 +6551,7 @@ Sitemap: ${getClientSiteUrl()}/news-sitemap.xml`}
                       <button
                         type="button"
                         onClick={handleDownloadArticlesCsv}
+                        disabled={isProcessingBackup}
                         className="px-3.5 py-2.5 bg-slate-800/80 hover:bg-slate-700 text-slate-200 text-xs font-bold rounded-xl flex items-center gap-1.5 border border-slate-700 transition-colors cursor-pointer"
                       >
                         <FileSpreadsheet className="w-4 h-4 text-emerald-400" />
@@ -6687,6 +6725,7 @@ Sitemap: ${getClientSiteUrl()}/news-sitemap.xml`}
                       <button
                         type="button"
                         onClick={handleDownloadArticlesJson}
+                        disabled={isProcessingBackup}
                         className="px-3 py-2 bg-slate-100 dark:bg-slate-700 hover:bg-slate-200 dark:hover:bg-slate-600 text-slate-700 dark:text-slate-200 text-xs font-semibold rounded-lg flex items-center gap-1.5 transition-colors cursor-pointer"
                       >
                         <FileJson className="w-3.5 h-3.5 text-purple-500" />
@@ -6696,6 +6735,7 @@ Sitemap: ${getClientSiteUrl()}/news-sitemap.xml`}
                       <button
                         type="button"
                         onClick={handleDownloadArticlesCsv}
+                        disabled={isProcessingBackup}
                         className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-lg flex items-center gap-1.5 shadow-sm transition-colors cursor-pointer"
                       >
                         <Download className="w-3.5 h-3.5" />
