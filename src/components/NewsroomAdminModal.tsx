@@ -195,6 +195,8 @@ export const NewsroomAdminModal: React.FC<NewsroomAdminModalProps> = ({
   const [uploadedBackupResult, setUploadedBackupResult] = useState<BackupValidationResult | null>(null);
   const [isRestoringBackup, setIsRestoringBackup] = useState(false);
   const [backupRestoreSuccess, setBackupRestoreSuccess] = useState<string | null>(null);
+  const [backupRestoreProgress, setBackupRestoreProgress] = useState<{ done: number; total: number; success: number; failed: number; skipped: number } | null>(null);
+  const [backupRestoreErrors, setBackupRestoreErrors] = useState<string[]>([]);
 
   // Sitemaps & Google News XML Generation State
   const [sitemapSubTab, setSitemapSubTab] = useState<'standard' | 'news' | 'robots'>('standard');
@@ -448,6 +450,8 @@ export const NewsroomAdminModal: React.FC<NewsroomAdminModalProps> = ({
     try {
       const result = await parseAndValidateBackupFile(file);
       setUploadedBackupResult(result);
+      setBackupRestoreProgress(null);
+      setBackupRestoreErrors([]);
       if (!result.isValid) {
         setBackupStatusMsg({
           type: 'error',
@@ -466,9 +470,129 @@ export const NewsroomAdminModal: React.FC<NewsroomAdminModalProps> = ({
     }
   };
 
-  const handleRestoreBackupContent = () => {
+  const getBackupArticlesToRestore = (): Post[] => {
+    if (!uploadedBackupResult) return [];
+    const articles = uploadedBackupResult.rawArticles || uploadedBackupResult.data?.content.articles || [];
+    const localDrafts = uploadedBackupResult.data?.content.localDrafts || [];
+    const seen = new Set<string>();
+    const merged: Post[] = [];
+    for (const article of [...articles, ...localDrafts]) {
+      if (!article || typeof article !== 'object') continue;
+      const key = article.id || article.slug;
+      if (key) {
+        if (seen.has(key)) continue;
+        seen.add(key);
+      }
+      merged.push(article);
+    }
+    return merged;
+  };
+
+  // Upload the backup into the live website database (Supabase public.articles),
+  // one article at a time, then also keep a local draft copy as before.
+  const handleRestoreBackupContent = async () => {
+    if (!uploadedBackupResult || !uploadedBackupResult.isValid || isRestoringBackup) return;
+    const articlesToRestore = getBackupArticlesToRestore();
+    if (articlesToRestore.length === 0) {
+      setBackupStatusMsg({
+        type: 'error',
+        text: language === 'bn' ? 'এই ফাইলে আপলোড করার মতো কোনো আর্টিকেল পাওয়া যায়নি।' : 'No articles found in this backup file to upload.'
+      });
+      return;
+    }
+
+    const validStatuses = ['draft', 'review', 'scheduled', 'published', 'archived'];
+    const prepared: Post[] = [];
+    let skipped = 0;
+    for (const article of articlesToRestore) {
+      const title = typeof article.title === 'string' ? article.title.trim() : '';
+      const content = typeof article.content === 'string' ? article.content.trim() : '';
+      if (!title || !content) {
+        skipped++;
+        continue;
+      }
+      prepared.push({
+        ...article,
+        title,
+        status: article.status && validStatuses.includes(article.status) ? article.status : 'draft'
+      });
+    }
+
+    if (prepared.length === 0) {
+      setBackupStatusMsg({
+        type: 'error',
+        text: language === 'bn'
+          ? `কোনো বৈধ আর্টিকেল পাওয়া যায়নি (${skipped}টি বাদ — title/content নেই)।`
+          : `No valid articles to upload (${skipped} skipped — missing title/content).`
+      });
+      return;
+    }
+
+    const confirmMsg = language === 'bn'
+      ? `আপনি কি ব্যাকআপের ${prepared.length}টি আর্টিকেল ওয়েবসাইটের ডাটাবেজে (Supabase) আপলোড করতে চান?\n\nএকই slug/id-এর বিদ্যমান আর্টিকেল ব্যাকআপের তথ্য দিয়ে আপডেট (overwrite) হবে।${skipped > 0 ? `\n${skipped}টি অবৈধ এন্ট্রি বাদ যাবে।` : ''}`
+      : `Upload ${prepared.length} articles from this backup to the website database (Supabase)?\n\nExisting articles with the same slug/id will be updated (overwritten) with the backup data.${skipped > 0 ? `\n${skipped} invalid entries will be skipped.` : ''}`;
+    if (!window.confirm(confirmMsg)) return;
+
+    setIsRestoringBackup(true);
+    setBackupRestoreSuccess(null);
+    setBackupRestoreErrors([]);
+    setBackupRestoreProgress({ done: 0, total: prepared.length, success: 0, failed: 0, skipped });
+
+    let success = 0;
+    let failed = 0;
+    const errors: string[] = [];
+    const savedPosts: Post[] = [];
+
+    for (let i = 0; i < prepared.length; i++) {
+      const article = prepared[i];
+      try {
+        const res = await saveArticleToSupabase(article);
+        if (res.success) {
+          success++;
+          savedPosts.push(res.data || article);
+        } else {
+          failed++;
+          if (errors.length < 5) errors.push(`${article.slug || article.title}: ${res.error || 'Upload failed'}`);
+        }
+      } catch (err: any) {
+        failed++;
+        if (errors.length < 5) errors.push(`${article.slug || article.title}: ${err?.message || 'Upload failed'}`);
+      }
+      setBackupRestoreProgress({ done: i + 1, total: prepared.length, success, failed, skipped });
+    }
+
+    // Keep the previous behaviour too: a local draft copy of what was uploaded.
+    try {
+      restoreArticlesToDrafts(savedPosts.length > 0 ? savedPosts : prepared);
+    } catch {
+      // Local copy is best-effort; the database upload above is the source of truth.
+    }
+    if (savedPosts.length > 0) {
+      setArticlesList(prev => {
+        const savedKeys = new Set(savedPosts.map(p => p.id || p.slug));
+        const rest = prev.filter(p => !savedKeys.has(p.id || p.slug));
+        return [...savedPosts, ...rest];
+      });
+    }
+
+    setBackupRestoreErrors(errors);
+    setIsRestoringBackup(false);
+
+    const summary = language === 'bn'
+      ? `ওয়েবসাইটে আপলোড সম্পন্ন: ${success}টি সফল, ${failed}টি ব্যর্থ, ${skipped}টি বাদ।`
+      : `Upload to website complete: ${success} succeeded, ${failed} failed, ${skipped} skipped.`;
+    if (failed === 0) {
+      setBackupRestoreSuccess(summary);
+      setTimeout(() => setBackupRestoreSuccess(null), 8000);
+    } else {
+      setBackupStatusMsg({ type: 'error', text: summary });
+    }
+  };
+
+  // Previous behaviour, kept as a separate option: local drafts only, no database upload.
+  const handleRestoreBackupLocalOnly = () => {
     if (!uploadedBackupResult || !uploadedBackupResult.isValid) return;
-    const articlesToRestore = uploadedBackupResult.rawArticles || uploadedBackupResult.data?.content.articles || [];
+    const articlesToRestore = getBackupArticlesToRestore();
     if (articlesToRestore.length === 0) {
       setBackupStatusMsg({
         type: 'error',
@@ -478,8 +602,8 @@ export const NewsroomAdminModal: React.FC<NewsroomAdminModalProps> = ({
     }
 
     const confirmMsg = language === 'bn'
-      ? `আপনি কি ব্যাকআপ থেকে ${articlesToRestore.length}টি আর্টিকেল আপনার লোকাল ড্রাফট ও ক্যাশে রিস্টোর করতে চান?`
-      : `Are you sure you want to restore ${articlesToRestore.length} articles to your local drafts/storage?`;
+      ? `আপনি কি ব্যাকআপ থেকে ${articlesToRestore.length}টি আর্টিকেল শুধু আপনার লোকাল ড্রাফট ও ক্যাশে রিস্টোর করতে চান? (ওয়েবসাইটে আপলোড হবে না)`
+      : `Restore ${articlesToRestore.length} articles to your local drafts/storage only? (Nothing will be uploaded to the website)`;
     if (!window.confirm(confirmMsg)) return;
 
     try {
@@ -492,8 +616,8 @@ export const NewsroomAdminModal: React.FC<NewsroomAdminModalProps> = ({
       });
       setBackupRestoreSuccess(
         language === 'bn'
-          ? `সফলভাবে ${res.restoredCount}টি আর্টিকেল লোকাল ড্রাফট ও সিস্টেমে রিস্টোর সম্পন্ন হয়েছে!`
-          : `Successfully restored ${res.restoredCount} articles into local newsroom storage!`
+          ? `সফলভাবে ${res.restoredCount}টি আর্টিকেল লোকাল ড্রাফটে রিস্টোর সম্পন্ন হয়েছে!`
+          : `Successfully restored ${res.restoredCount} articles into local drafts!`
       );
       setTimeout(() => setBackupRestoreSuccess(null), 6000);
     } catch (err: any) {
@@ -6624,7 +6748,7 @@ Sitemap: ${getClientSiteUrl()}/news-sitemap.xml`}
                     </div>
                   </div>
 
-                  {/* Card 4: Backup Inspection & Local Restore */}
+                  {/* Card 4: Backup Upload & Restore to Website */}
                   <div className="p-5 rounded-2xl bg-white dark:bg-slate-800/80 border border-gray-200 dark:border-slate-700 shadow-sm flex flex-col justify-between space-y-4">
                     <div>
                       <div className="flex items-center gap-2.5 mb-2">
@@ -6633,17 +6757,17 @@ Sitemap: ${getClientSiteUrl()}/news-sitemap.xml`}
                         </div>
                         <div>
                           <h4 className="text-sm font-bold text-slate-900 dark:text-white">
-                            {language === 'bn' ? '৪. ব্যাকআপ ফাইল যাচাই ও রিস্টোর' : '4. Backup Verification & Local Restore'}
+                            {language === 'bn' ? '৪. ব্যাকআপ আপলোড ও ওয়েবসাইটে রিস্টোর' : '4. Backup Upload & Restore to Website'}
                           </h4>
                           <span className="text-[11px] text-amber-600 dark:text-amber-400 font-medium">
-                            {language === 'bn' ? 'পূর্বে ডাউনলোড করা .json ফাইল লোড করুন' : 'Inspect & Safe Restore'}
+                            {language === 'bn' ? 'ডাউনলোড করা .json ব্যাকআপ ওয়েবসাইটের ডাটাবেজে আপলোড করুন' : 'Upload a downloaded .json backup into the website database'}
                           </span>
                         </div>
                       </div>
                       <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed mt-2">
                         {language === 'bn'
-                          ? 'পূর্বে সংরক্ষিত যেকোনো ব্যাকআপ JSON ফাইল নির্বাচন করুন। সিস্টেম ফাইলটির বৈধতা যাচাই করে মোট আর্টিকেলের সংখ্যা প্রদর্শন করবে এবং সরাসরি লোকাল ড্রাফটে রিস্টোর করার সুযোগ দেবে।'
-                          : 'Select a previously exported GeoPacts backup JSON file. The engine checks integrity, counts records, and allows one-click recovery into local newsroom storage.'}
+                          ? 'পূর্বে ডাউনলোড করা ব্যাকআপ JSON ফাইল নির্বাচন করুন, তারপর "ওয়েবসাইটে আপলোড ও রিস্টোর করুন" বাটনে ক্লিক করুন — আর্টিকেলগুলো সরাসরি ওয়েবসাইটের ডাটাবেজে (Supabase) আপলোড হবে। একই slug/id-এর বিদ্যমান আর্টিকেল ব্যাকআপের তথ্য দিয়ে আপডেট হবে। ছবির ফাইল আবার আপলোড হয় না, ব্যাকআপে থাকা ছবির URL-ই ব্যবহার হয়।'
+                          : 'Select a previously downloaded backup JSON file, then click "Upload & Restore to Website" — the articles are uploaded directly into the website database (Supabase). Existing articles with the same slug/id are updated with the backup data. Image files are not re-uploaded; the image URLs stored in the backup are used.'}
                       </p>
 
                       {/* File Upload Zone */}
@@ -6693,15 +6817,60 @@ Sitemap: ${getClientSiteUrl()}/news-sitemap.xml`}
                       )}
                     </div>
 
-                    <div className="pt-3 border-t border-gray-100 dark:border-slate-700/80 flex items-center justify-end">
+                    {backupRestoreProgress && (
+                      <div className="p-3 rounded-xl border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 text-xs text-amber-800 dark:text-amber-200 space-y-2">
+                        <div className="flex items-center justify-between font-bold">
+                          <span>
+                            {isRestoringBackup
+                              ? (language === 'bn' ? `ওয়েবসাইটে আপলোড হচ্ছে ${backupRestoreProgress.done}/${backupRestoreProgress.total}...` : `Uploading to website ${backupRestoreProgress.done}/${backupRestoreProgress.total}...`)
+                              : (language === 'bn' ? 'আপলোড সম্পন্ন' : 'Upload complete')}
+                          </span>
+                          <span className="font-mono text-[11px]">
+                            ✓ {backupRestoreProgress.success} · ✗ {backupRestoreProgress.failed}
+                            {backupRestoreProgress.skipped > 0 ? ` · ${language === 'bn' ? 'বাদ' : 'skipped'} ${backupRestoreProgress.skipped}` : ''}
+                          </span>
+                        </div>
+                        <div className="w-full h-2 rounded-full bg-amber-200/70 dark:bg-amber-900/60 overflow-hidden">
+                          <div
+                            className="h-full bg-amber-600 transition-all duration-300"
+                            style={{ width: `${backupRestoreProgress.total > 0 ? Math.round((backupRestoreProgress.done / backupRestoreProgress.total) * 100) : 0}%` }}
+                          />
+                        </div>
+                        {backupRestoreErrors.length > 0 && (
+                          <ul className="text-[11px] text-red-600 dark:text-red-400 space-y-0.5 list-disc list-inside break-all">
+                            {backupRestoreErrors.map((err, idx) => (
+                              <li key={idx}>{err}</li>
+                            ))}
+                          </ul>
+                        )}
+                      </div>
+                    )}
+
+                    <div className="pt-3 border-t border-gray-100 dark:border-slate-700/80 flex items-center justify-end gap-2 flex-wrap">
+                      <button
+                        type="button"
+                        onClick={handleRestoreBackupLocalOnly}
+                        disabled={!uploadedBackupResult?.isValid || isRestoringBackup}
+                        className="px-3 py-2 bg-slate-100 dark:bg-slate-700 hover:bg-slate-200 dark:hover:bg-slate-600 disabled:opacity-40 disabled:cursor-not-allowed text-slate-700 dark:text-slate-200 text-xs font-semibold rounded-lg flex items-center gap-1.5 transition-colors cursor-pointer"
+                      >
+                        <HardDriveDownload className="w-3.5 h-3.5" />
+                        <span>{language === 'bn' ? 'শুধু লোকাল ড্রাফটে রিস্টোর' : 'Restore to Local Drafts Only'}</span>
+                      </button>
+
                       <button
                         type="button"
                         onClick={handleRestoreBackupContent}
                         disabled={!uploadedBackupResult?.isValid || isRestoringBackup}
                         className="px-4 py-2 bg-amber-600 hover:bg-amber-700 disabled:opacity-40 disabled:cursor-not-allowed text-white text-xs font-bold rounded-lg flex items-center gap-1.5 shadow-sm transition-colors cursor-pointer"
                       >
-                        <RefreshCw className={`w-3.5 h-3.5 ${isRestoringBackup ? 'animate-spin' : ''}`} />
-                        <span>{isRestoringBackup ? (language === 'bn' ? 'রিস্টোর হচ্ছে...' : 'Restoring...') : (language === 'bn' ? 'আর্টিকেল রিস্টোর করুন' : 'Restore Articles')}</span>
+                        {isRestoringBackup ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Upload className="w-3.5 h-3.5" />}
+                        <span>
+                          {isRestoringBackup
+                            ? (language === 'bn'
+                              ? `আপলোড হচ্ছে ${backupRestoreProgress ? `${backupRestoreProgress.done}/${backupRestoreProgress.total}` : ''}...`
+                              : `Uploading ${backupRestoreProgress ? `${backupRestoreProgress.done}/${backupRestoreProgress.total}` : ''}...`)
+                            : (language === 'bn' ? 'ওয়েবসাইটে আপলোড ও রিস্টোর করুন' : 'Upload & Restore to Website')}
+                        </span>
                       </button>
                     </div>
                   </div>
