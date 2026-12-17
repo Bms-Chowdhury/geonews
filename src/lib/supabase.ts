@@ -1515,6 +1515,68 @@ export async function fetchArticlesFromSupabase(options: {
 }
 
 /**
+ * Fetch ALL articles (every status, full fields incl. content) for backup/export.
+ * Paginates with range() so there is no 50-row dashboard limit. Requires an
+ * authenticated Supabase admin session: without one, RLS would only expose
+ * published rows and the backup would silently miss drafts, so we fail plainly
+ * instead of producing a partial "full" backup.
+ */
+export async function fetchAllArticlesForBackup(
+  onProgress?: (fetched: number, total: number | null) => void
+): Promise<SupabaseOperationResult<Post[]> & { total?: number }> {
+  const supabase = getSupabaseClient();
+  if (!supabase) {
+    return { success: false, error: 'Supabase is not configured. Backup cannot include all articles.' };
+  }
+
+  try {
+    const { data: { session } } = await supabase.auth.getSession();
+    if (!session?.user) {
+      return {
+        success: false,
+        error: 'Supabase admin login required for a complete backup (drafts are not visible without it). Please sign in to Supabase Auth in the Dashboard, then download again.'
+      };
+    }
+
+    const PAGE_SIZE = 500;
+    const all: Post[] = [];
+    let total: number | null = null;
+    let from = 0;
+
+    for (;;) {
+      const { data, error, count } = await supabase
+        .from('articles')
+        .select('*', { count: 'exact' })
+        .order('published_at', { ascending: false })
+        .range(from, from + PAGE_SIZE - 1);
+
+      if (error) {
+        return { success: false, error: `Backup fetch failed after ${all.length} articles: ${error.message}` };
+      }
+      if (typeof count === 'number') total = count;
+
+      const rows = data || [];
+      all.push(...rows.map(mapRowToPost));
+      onProgress?.(all.length, total);
+
+      if (rows.length < PAGE_SIZE) break;
+      from += PAGE_SIZE;
+    }
+
+    if (total !== null && all.length < total) {
+      return {
+        success: false,
+        error: `Backup fetch incomplete: got ${all.length} of ${total} articles. Nothing was downloaded; please retry.`
+      };
+    }
+
+    return { success: true, data: all, total: total ?? all.length };
+  } catch (err: any) {
+    return { success: false, error: err?.message || 'Failed to fetch all articles for backup' };
+  }
+}
+
+/**
  * Fetch a single article by its ID or unique slug (Selective column query, no .or() interpolation)
  */
 export async function fetchArticleByIdOrSlugFromSupabase(idOrSlug: string): Promise<SupabaseOperationResult<Post>> {
