@@ -102,6 +102,7 @@ import {
   getCachedArticles,
   fetchArticlesFromSupabase,
   fetchAllArticlesForBackup,
+  fetchDashboardArticles,
   fetchArticleByIdOrSlugFromSupabase,
   createArticleInSupabase,
   updateArticleInSupabase,
@@ -188,6 +189,43 @@ export const NewsroomAdminModal: React.FC<NewsroomAdminModalProps> = ({
   const [isLoadingTests, setIsLoadingTests] = useState(false);
   const [apiFeedback, setApiFeedback] = useState<{ type: 'success' | 'error' | 'warning'; message: string; details?: any } | null>(null);
   const [articleFilter, setArticleFilter] = useState<'all' | 'published' | 'draft'>('all');
+  const [serverArticleTotal, setServerArticleTotal] = useState<number | null>(null);
+  const [serverPublishedTotal, setServerPublishedTotal] = useState<number | null>(null);
+  const [articleSearch, setArticleSearch] = useState('');
+  const [filterDate, setFilterDate] = useState('');
+  const [filterMonth, setFilterMonth] = useState('');
+  const [filterYear, setFilterYear] = useState('');
+
+  // Article day in Asia/Rangoon (YYYY-MM-DD) for date/month/year filtering.
+  const articleDayKey = (a: Post): string => {
+    const raw = (a as any).publishedAt || a.date;
+    const dt = raw ? new Date(raw) : null;
+    if (dt && !isNaN(dt.getTime())) {
+      try {
+        return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Yangon', year: 'numeric', month: '2-digit', day: '2-digit' }).format(dt);
+      } catch { /* fall through */ }
+    }
+    return '';
+  };
+  const articleYears = useMemo(() => {
+    const ys = new Set<string>();
+    articlesList.forEach(a => { const k = articleDayKey(a); if (k) ys.add(k.slice(0, 4)); });
+    return Array.from(ys).sort().reverse();
+  }, [articlesList]);
+  const filteredArticles = useMemo(() => {
+    const q = articleSearch.trim().toLowerCase();
+    return articlesList.filter(a => {
+      if (articleFilter === 'draft' && a.status !== 'draft') return false;
+      if (articleFilter === 'published' && a.status !== 'published') return false;
+      const key = articleDayKey(a);
+      if (filterDate && key !== filterDate) return false;
+      if (filterYear && key.slice(0, 4) !== filterYear) return false;
+      if (filterMonth && key.slice(5, 7) !== filterMonth) return false;
+      if (q && !(`${a.title} ${a.slug || ''} ${a.category}`.toLowerCase().includes(q))) return false;
+      return true;
+    });
+  }, [articlesList, articleFilter, articleSearch, filterDate, filterMonth, filterYear]);
+  const hasDateFilter = Boolean(filterDate || filterMonth || filterYear || articleSearch);
   const [isSavingArticle, setIsSavingArticle] = useState(false);
 
   // Content Backup & Archiving Engine State
@@ -356,8 +394,8 @@ export const NewsroomAdminModal: React.FC<NewsroomAdminModalProps> = ({
   };
 
   // Content Backup Actions
-  // The Dashboard list only holds the latest 50 articles, so backup/export
-  // first fetch ALL articles from Supabase (paginated, every status). If that
+  // Backup/export fetch ALL articles from Supabase (paginated, every status)
+  // directly, independent of the Dashboard list. If that
   // fetch fails we show the error and download nothing — never a partial file
   // presented as a full backup.
   const fetchAllArticlesForExport = async () => {
@@ -1021,9 +1059,11 @@ export const NewsroomAdminModal: React.FC<NewsroomAdminModalProps> = ({
   const fetchArticles = async () => {
     try {
       let serverArticles: Post[] = [];
-      const res = await fetchArticlesFromSupabase({ categorySlug: 'all' });
+      const res = await fetchDashboardArticles();
       if (res.success && res.data && Array.isArray(res.data) && res.data.length > 0) {
         serverArticles = res.data;
+        if (typeof res.total === 'number') setServerArticleTotal(res.total);
+        if (typeof res.publishedTotal === 'number') setServerPublishedTotal(res.publishedTotal);
       } else {
         const supaArticles = await getCachedArticles({ categorySlug: 'all' });
         if (supaArticles && supaArticles.length > 0) {
@@ -2395,14 +2435,14 @@ export const NewsroomAdminModal: React.FC<NewsroomAdminModalProps> = ({
                 <div className="grid grid-cols-1 sm:grid-cols-4 gap-4">
                   <div className="p-4 bg-slate-50 dark:bg-slate-800/60 rounded-xl border border-gray-200 dark:border-slate-800">
                     <p className="text-[11px] font-bold text-slate-400">Total Articles</p>
-                    <p className="text-2xl font-black text-slate-900 dark:text-white mt-1">{articlesList.length}</p>
+                    <p className="text-2xl font-black text-slate-900 dark:text-white mt-1">{serverArticleTotal ?? articlesList.length}</p>
                     <p className="text-[10px] text-emerald-500 mt-0.5">Optimistic concurrency versioning active</p>
                   </div>
 
                   <div className="p-4 bg-slate-50 dark:bg-slate-800/60 rounded-xl border border-gray-200 dark:border-slate-800">
                     <p className="text-[11px] font-bold text-slate-400">Published Live</p>
                     <p className="text-2xl font-black text-emerald-600 mt-1">
-                      {articlesList.filter(a => a.status === 'published').length}
+                      {serverPublishedTotal ?? articlesList.filter(a => a.status === 'published').length}
                     </p>
                     <p className="text-[10px] text-slate-400 mt-0.5">Visible on The GeoPacts wire</p>
                   </div>
@@ -2887,7 +2927,7 @@ export const NewsroomAdminModal: React.FC<NewsroomAdminModalProps> = ({
                           : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
                       }`}
                     >
-                      All Articles ({articlesList.length})
+                      All Articles ({serverArticleTotal ?? articlesList.length})
                     </button>
                     <button
                       type="button"
@@ -2929,12 +2969,49 @@ export const NewsroomAdminModal: React.FC<NewsroomAdminModalProps> = ({
                   )}
                 </div>
 
+                {/* Date / Month / Year + Search Filter (তারিখ অনুযায়ী অডিট) */}
+                <div className="flex flex-wrap items-end gap-2 p-3 bg-slate-50 dark:bg-slate-800/60 rounded-xl border border-gray-200 dark:border-slate-800">
+                  <label className="flex flex-col gap-1 text-[10px] font-bold text-slate-500 dark:text-slate-400">
+                    {language === 'bn' ? 'তারিখ' : 'Date'}
+                    <input type="date" value={filterDate} onChange={e => setFilterDate(e.target.value)} className="px-2 py-1.5 rounded-lg border border-gray-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-slate-800 dark:text-slate-100" />
+                  </label>
+                  <label className="flex flex-col gap-1 text-[10px] font-bold text-slate-500 dark:text-slate-400">
+                    {language === 'bn' ? 'মাস' : 'Month'}
+                    <select value={filterMonth} onChange={e => setFilterMonth(e.target.value)} className="px-2 py-1.5 rounded-lg border border-gray-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-slate-800 dark:text-slate-100">
+                      <option value="">{language === 'bn' ? 'সব মাস' : 'All months'}</option>
+                      {['01','02','03','04','05','06','07','08','09','10','11','12'].map(mm => (
+                        <option key={mm} value={mm}>{new Date(2026, Number(mm) - 1, 1).toLocaleString(language === 'bn' ? 'bn-BD' : 'en-GB', { month: 'long' })}</option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="flex flex-col gap-1 text-[10px] font-bold text-slate-500 dark:text-slate-400">
+                    {language === 'bn' ? 'সাল' : 'Year'}
+                    <select value={filterYear} onChange={e => setFilterYear(e.target.value)} className="px-2 py-1.5 rounded-lg border border-gray-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-slate-800 dark:text-slate-100">
+                      <option value="">{language === 'bn' ? 'সব সাল' : 'All years'}</option>
+                      {articleYears.map(y => <option key={y} value={y}>{y}</option>)}
+                    </select>
+                  </label>
+                  <label className="flex flex-col gap-1 text-[10px] font-bold text-slate-500 dark:text-slate-400 flex-1 min-w-[160px]">
+                    {language === 'bn' ? 'খুঁজুন (শিরোনাম/slug)' : 'Search (title/slug)'}
+                    <input type="text" value={articleSearch} onChange={e => setArticleSearch(e.target.value)} placeholder={language === 'bn' ? 'লিখুন…' : 'Type…'} className="px-2 py-1.5 rounded-lg border border-gray-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-slate-800 dark:text-slate-100" />
+                  </label>
+                  {hasDateFilter && (
+                    <button type="button" onClick={() => { setFilterDate(''); setFilterMonth(''); setFilterYear(''); setArticleSearch(''); }} className="px-3 py-1.5 rounded-lg bg-slate-900 text-white dark:bg-white dark:text-slate-900 text-xs font-bold cursor-pointer">
+                      {language === 'bn' ? 'ফিল্টার মুছুন' : 'Clear filter'}
+                    </button>
+                  )}
+                  <span className="text-[11px] font-bold text-slate-600 dark:text-slate-300 pb-1.5">
+                    {language === 'bn' ? `দেখাচ্ছে ${filteredArticles.length} / ${serverArticleTotal ?? articlesList.length}টি` : `Showing ${filteredArticles.length} / ${serverArticleTotal ?? articlesList.length}`}
+                  </span>
+                </div>
+
                 {/* Articles Table with Live SEO Column */}
                 <div className="border border-gray-200 dark:border-slate-800 rounded-xl overflow-hidden">
                   <table className="w-full text-left text-xs">
                     <thead className="bg-slate-50 dark:bg-slate-800/80 border-b border-gray-200 dark:border-slate-800 text-slate-500">
                       <tr>
                         <th className="p-3">Title &amp; Category</th>
+                        <th className="p-3">{language === 'bn' ? 'তারিখ' : 'Date'}</th>
                         <th className="p-3">Status</th>
                         <th className="p-3">SEO Health</th>
                         <th className="p-3">Version</th>
@@ -2943,9 +3020,7 @@ export const NewsroomAdminModal: React.FC<NewsroomAdminModalProps> = ({
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-gray-200 dark:divide-slate-800">
-                      {articlesList
-                        .filter(a => articleFilter === 'all' ? true : (articleFilter === 'draft' ? a.status === 'draft' : a.status === 'published'))
-                        .map(a => {
+                      {filteredArticles.map(a => {
                         const seoMetrics = analyzeArticleSeo(a);
                         const isDraft = a.status === 'draft';
                         return (
@@ -2961,6 +3036,7 @@ export const NewsroomAdminModal: React.FC<NewsroomAdminModalProps> = ({
                                 )}
                               </div>
                             </td>
+                            <td className="p-3 font-mono text-[11px] text-slate-500 whitespace-nowrap">{articleDayKey(a) || a.date}</td>
                             <td className="p-3">
                               <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${
                                 a.status === 'published' ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300' :
@@ -6609,9 +6685,9 @@ Sitemap: ${getClientSiteUrl()}/news-sitemap.xml`}
                       </p>
                       <FileText className="w-4 h-4 text-purple-500" />
                     </div>
-                    <p className="text-2xl font-black text-slate-900 dark:text-white mt-1.5">{articlesList.length}</p>
+                    <p className="text-2xl font-black text-slate-900 dark:text-white mt-1.5">{serverArticleTotal ?? articlesList.length}</p>
                     <p className="text-[10px] text-slate-500 mt-0.5">
-                      {articlesList.filter(a => a.status === 'published').length} {language === 'bn' ? 'প্রকাশিত' : 'published'} • {articlesList.filter(a => a.status === 'draft').length} {language === 'bn' ? 'ড্রাফট' : 'drafts'}
+                      {serverPublishedTotal ?? articlesList.filter(a => a.status === 'published').length} {language === 'bn' ? 'প্রকাশিত' : 'published'} • {articlesList.filter(a => a.status === 'draft').length} {language === 'bn' ? 'ড্রাফট' : 'drafts'}
                     </p>
                   </div>
 
@@ -7143,4 +7219,5 @@ Sitemap: ${getClientSiteUrl()}/news-sitemap.xml`}
     </div>
   );
 };
+
 
