@@ -1515,6 +1515,42 @@ export async function fetchArticlesFromSupabase(options: {
 }
 
 /**
+ * Fetch ALL articles for the admin Dashboard list (paginated, no 50 cap),
+ * with exact total + published counts. Unlike backup this does not require
+ * a Supabase Auth session; RLS decides which rows are visible.
+ */
+export async function fetchDashboardArticles(): Promise<SupabaseOperationResult<Post[]> & { total?: number; publishedTotal?: number }> {
+  const supabase = getSupabaseClient();
+  if (!supabase) return { success: false, error: 'Supabase is not configured.' };
+  try {
+    const PAGE_SIZE = 500;
+    const all: Post[] = [];
+    let total: number | null = null;
+    let from = 0;
+    for (;;) {
+      const { data, error, count } = await supabase
+        .from('articles')
+        .select('*', { count: 'exact' })
+        .order('published_at', { ascending: false })
+        .range(from, from + PAGE_SIZE - 1);
+      if (error) return { success: false, error: error.message };
+      if (typeof count === 'number') total = count;
+      const rows = data || [];
+      all.push(...rows.map(mapRowToPost));
+      if (rows.length < PAGE_SIZE) break;
+      from += PAGE_SIZE;
+    }
+    const { count: publishedCount } = await supabase
+      .from('articles')
+      .select('id', { count: 'exact', head: true })
+      .eq('status', 'published');
+    return { success: true, data: all, total: total ?? all.length, publishedTotal: publishedCount ?? all.filter(p => p.status === 'published').length };
+  } catch (err: any) {
+    return { success: false, error: err?.message || 'Failed to fetch dashboard articles' };
+  }
+}
+
+/**
  * Fetch ALL articles (every status, full fields incl. content) for backup/export.
  * Paginates with range() so there is no 50-row dashboard limit. Requires an
  * authenticated Supabase admin session: without one, RLS would only expose
@@ -2306,5 +2342,6 @@ export async function recordAuditLogInSupabase(log: Partial<AuditLog>): Promise<
     return { success: false, error: err?.message || 'Failed to record audit log.' };
   }
 }
+
 
 
