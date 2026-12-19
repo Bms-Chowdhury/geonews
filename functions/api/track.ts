@@ -40,6 +40,26 @@ function jsonResponse(data: Record<string, any>, status: number = 200): Response
   });
 }
 
+/** Trim whitespace and one pair of surrounding quotes from an env value
+ * (dashboard copy-paste can add either, which silently breaks auth). */
+function cleanEnv(value: string | undefined): string {
+  if (!value) return '';
+  let v = value.trim();
+  if (v.length >= 2 && ((v.startsWith('"') && v.endsWith('"')) || (v.startsWith("'") && v.endsWith("'")))) {
+    v = v.slice(1, -1).trim();
+  }
+  return v;
+}
+
+/** Category of an API key by prefix only — never the value itself. */
+function keyCategory(key: string): string {
+  if (!key) return 'none';
+  if (key.startsWith('sb_secret_')) return 'sb_secret';
+  if (key.startsWith('sb_publishable_')) return 'sb_publishable';
+  if (key.startsWith('eyJ')) return 'eyJ';
+  return 'other';
+}
+
 function todayKey(): string {
   // Asia/Rangoon (UTC+06:30) calendar day, matching the newsroom's day.
   const now = new Date(Date.now() + 6.5 * 60 * 60 * 1000);
@@ -74,11 +94,44 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
     return jsonResponse({ ok: false, error: 'Invalid slug.' }, 400);
   }
 
-  const supabaseUrl = context.env.SUPABASE_URL || context.env.VITE_SUPABASE_URL;
-  const serviceKey = context.env.SUPABASE_SERVICE_ROLE_KEY;
-  const supabaseKey = serviceKey || context.env.SUPABASE_ANON_KEY || context.env.VITE_SUPABASE_ANON_KEY;
+  const urlSource = cleanEnv(context.env.SUPABASE_URL)
+    ? 'SUPABASE_URL'
+    : cleanEnv(context.env.VITE_SUPABASE_URL)
+      ? 'VITE_SUPABASE_URL'
+      : 'none';
+  const supabaseUrl = (
+    cleanEnv(context.env.SUPABASE_URL) || cleanEnv(context.env.VITE_SUPABASE_URL)
+  ).replace(/\/+$/, '');
+  const serviceKey =
+    cleanEnv(context.env.SUPABASE_SERVICE_ROLE_KEY) || cleanEnv(context.env.SUPABASE_SECRET_KEY);
+  const supabaseKey =
+    serviceKey || cleanEnv(context.env.SUPABASE_ANON_KEY) || cleanEnv(context.env.VITE_SUPABASE_ANON_KEY);
+
+  // Safe diagnostics for 503s: presence/prefix-category/host only,
+  // never any key value. Lets us tell "env var never reached the
+  // deployment" apart from "wrong key type" apart from "RLS/grant".
+  let supabaseHost = 'invalid-url';
+  try {
+    supabaseHost = supabaseUrl ? new URL(supabaseUrl).host : 'none';
+  } catch {
+    /* keep invalid-url */
+  }
+  const diag: Record<string, any> = {
+    service_key_present: Boolean(serviceKey),
+    service_key_type: keyCategory(serviceKey),
+    key_used_type: keyCategory(supabaseKey),
+    supabase_host: supabaseHost,
+    url_source: urlSource
+  };
+  const errDiag = (err: any, rows?: number) => ({
+    ...diag,
+    supabase_error_code: err?.code || null,
+    supabase_error_message: err?.message ? String(err.message).slice(0, 200) : null,
+    rows_affected: rows ?? null
+  });
+
   if (!supabaseUrl || !supabaseKey) {
-    return jsonResponse({ ok: false, error: 'Tracking not configured.' }, 503);
+    return jsonResponse({ ok: false, error: 'Tracking not configured.', diag }, 503);
   }
 
   const supabase = createClient(supabaseUrl, supabaseKey, {
@@ -103,7 +156,10 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
         .select('id');
       if (updErr || !updated || updated.length === 0) {
         // RLS blocked the write (no service-role key in env).
-        return jsonResponse({ ok: false, error: 'Tracking write blocked.' }, 503);
+        return jsonResponse(
+          { ok: false, error: 'Tracking write blocked.', diag: errDiag(updErr, updated?.length ?? 0) },
+          503
+        );
       }
     }
 
@@ -114,7 +170,10 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
       .eq('id', 'primary')
       .maybeSingle();
     if (setErr || !settings) {
-      return jsonResponse({ ok: false, error: 'Settings row not found.' }, 503);
+      return jsonResponse(
+        { ok: false, error: 'Settings row not found.', diag: errDiag(setErr, settings ? 1 : 0) },
+        503
+      );
     }
     const config =
       (typeof settings.config === 'string' ? JSON.parse(settings.config) : settings.config) || {};
@@ -148,11 +207,21 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
       .eq('id', 'primary')
       .select('id');
     if (saveErr || !saved || saved.length === 0) {
-      return jsonResponse({ ok: false, error: 'Tracking write blocked.' }, 503);
+      return jsonResponse(
+        { ok: false, error: 'Tracking write blocked.', diag: errDiag(saveErr, saved?.length ?? 0) },
+        503
+      );
     }
 
     return jsonResponse({ ok: true, day, total: entry.total }, 200);
-  } catch {
-    return jsonResponse({ ok: false, error: 'Tracking failed.' }, 500);
+  } catch (e: any) {
+    return jsonResponse(
+      {
+        ok: false,
+        error: 'Tracking failed.',
+        diag: { ...diag, exception: e?.message ? String(e.message).slice(0, 200) : 'unknown' }
+      },
+      500
+    );
   }
 };
