@@ -325,27 +325,27 @@ export const AdBanner: React.FC<AdBannerProps> = React.memo(({
     );
   }
 
-  // 3. TOP OF CONTENT LEADERBOARD (728x90)
+  // 3. TOP OF CONTENT LEADERBOARD (900x90)
   if (slotType === 'top_leaderboard') {
     if (slotConfig?.customCode) {
       return (
         <div className={`my-4 sm:my-6 ${highlightClass} ${className}`}>
           {settings.highlightAdSlots && (
-            <div className="flex items-center justify-between text-[10px] font-mono text-emerald-600 dark:text-emerald-400 font-bold px-1 mb-1 max-w-[728px] mx-auto">
-              <span>[AD SLOT: TOP_LEADERBOARD - 728x90] [CUSTOM SCRIPT]</span>
+            <div className="flex items-center justify-between text-[10px] font-mono text-emerald-600 dark:text-emerald-400 font-bold px-1 mb-1 max-w-[900px] mx-auto">
+              <span>[AD SLOT: TOP_LEADERBOARD - 900x90] [CUSTOM SCRIPT]</span>
               <span>NETWORK AD</span>
             </div>
           )}
-          <div className="w-full sm:w-[468px] lg:w-[728px] min-h-[90px] mx-auto bg-white dark:bg-slate-900 border border-gray-200 dark:border-slate-800 rounded-xl p-2 sm:p-2.5 shadow-sm relative overflow-hidden flex flex-col items-center justify-center">
+          <div className="w-full max-w-[900px] min-h-[90px] mx-auto bg-white dark:bg-slate-900 border border-gray-200 dark:border-slate-800 rounded-xl p-2 sm:p-2.5 shadow-sm relative overflow-hidden flex flex-col items-center justify-center">
             <div className="w-full flex items-center justify-between px-1 pb-1 mb-1 border-b border-gray-100 dark:border-slate-800/80 text-[9px] text-slate-400 uppercase tracking-widest font-mono">
               <div className="flex items-center gap-1.5">
                 <span className="w-1.5 h-1.5 rounded-full bg-red-600" />
                 <span className="font-bold text-slate-600 dark:text-slate-400">{adLabel}</span>
-                <span className="text-slate-500">• 728x90</span>
+                <span className="text-slate-500">• 900x90</span>
               </div>
               <span className="text-slate-400 font-mono">ADSTERRA / NETWORK UNIT</span>
             </div>
-            <AdCustomCodeFrame code={slotConfig.customCode} minHeight={90} className="w-full max-w-[728px]" />
+            <AdCustomCodeFrame code={slotConfig.customCode} minHeight={90} className="w-full max-w-[900px]" />
           </div>
         </div>
       );
@@ -355,12 +355,12 @@ export const AdBanner: React.FC<AdBannerProps> = React.memo(({
       return (
         <div className={`my-4 sm:my-6 ${highlightClass} ${className}`}>
           {settings.highlightAdSlots && (
-            <div className="flex items-center justify-between text-[10px] font-mono text-emerald-600 dark:text-emerald-400 font-bold px-1 mb-1 max-w-[728px] mx-auto">
-              <span>[AD SLOT: TOP_LEADERBOARD - 728x90] [CUSTOM BANNER]</span>
+            <div className="flex items-center justify-between text-[10px] font-mono text-emerald-600 dark:text-emerald-400 font-bold px-1 mb-1 max-w-[900px] mx-auto">
+              <span>[AD SLOT: TOP_LEADERBOARD - 900x90] [CUSTOM BANNER]</span>
               <span>DIRECT SPONSOR</span>
             </div>
           )}
-          <div className="w-full sm:w-[468px] lg:w-[728px] h-[75px] sm:h-[90px] mx-auto bg-slate-950 border border-gray-200 dark:border-slate-800 rounded-xl shadow-sm relative overflow-hidden group">
+          <div className="w-full max-w-[900px] h-[75px] sm:h-[90px] mx-auto bg-slate-950 border border-gray-200 dark:border-slate-800 rounded-xl shadow-sm relative overflow-hidden group">
             <a
               href={effectiveTargetUrl}
               target={effectiveTargetUrl.startsWith('http') ? '_blank' : '_self'}
@@ -376,7 +376,7 @@ export const AdBanner: React.FC<AdBannerProps> = React.memo(({
                 decoding="async"
               />
               <div className="absolute top-1.5 right-2 flex items-center gap-1 text-[8px] sm:text-[9px] text-white/90 bg-black/60 backdrop-blur-xs px-1.5 py-0.5 rounded uppercase tracking-wider font-mono shadow-xs">
-                <span>{adLabel} • 728x90</span>
+                <span>{adLabel} • 900x90</span>
                 <ExternalLink className="w-2.5 h-2.5 ml-0.5 opacity-80" />
               </div>
             </a>
@@ -388,23 +388,23 @@ export const AdBanner: React.FC<AdBannerProps> = React.memo(({
     return (
       <div className={`my-4 sm:my-6 ${highlightClass} ${className}`}>
         {settings.highlightAdSlots && (
-          <div className="flex items-center justify-between text-[10px] font-mono text-emerald-600 dark:text-emerald-400 font-bold px-1 mb-1 max-w-[728px] mx-auto">
-            <span>[AD SLOT: TOP_LEADERBOARD - 728x90]</span>
+          <div className="flex items-center justify-between text-[10px] font-mono text-emerald-600 dark:text-emerald-400 font-bold px-1 mb-1 max-w-[900px] mx-auto">
+            <span>[AD SLOT: TOP_LEADERBOARD - 900x90]</span>
             <span>RESPONSIVE AD UNIT</span>
           </div>
         )}
-        <div className="w-full sm:w-[468px] lg:w-[728px] h-[75px] sm:h-[90px] mx-auto bg-gradient-to-r from-slate-900 via-indigo-950 to-slate-900 text-white rounded-xl px-4 sm:px-5 py-2.5 border border-indigo-800/40 relative overflow-hidden shadow-md flex items-center justify-between group">
+        <div className="w-full max-w-[900px] h-[75px] sm:h-[90px] mx-auto bg-gradient-to-r from-slate-900 via-indigo-950 to-slate-900 text-white rounded-xl px-4 sm:px-5 py-2.5 border border-indigo-800/40 relative overflow-hidden shadow-md flex items-center justify-between group">
           <div className="absolute -right-8 -top-8 w-28 h-28 bg-red-500/20 rounded-full blur-2xl group-hover:bg-red-500/30 transition-colors pointer-events-none" />
           
           <div className="absolute top-1.5 right-2 flex items-center gap-1 text-[9px] text-slate-400 uppercase tracking-widest font-mono">
-            <span>{adLabel} • 728x90</span>
+            <span>{adLabel} • 900x90</span>
             <Info className="w-2.5 h-2.5 opacity-60" />
           </div>
 
           <div className="z-10 max-w-[70%]">
             <div className="flex items-center gap-1.5 text-[10px] font-bold text-amber-400 uppercase tracking-wider">
               <Sparkles className="w-3 h-3" />
-              <span>{sponsorLabel} • 728x90 LEADERBOARD</span>
+              <span>{sponsorLabel} • 900x90 LEADERBOARD</span>
             </div>
             <h4 className="text-xs sm:text-sm font-black text-slate-100 mt-0.5 line-clamp-1 group-hover:text-amber-300 transition-colors">
               {language === 'bn' 
@@ -832,3 +832,4 @@ export const AdBanner: React.FC<AdBannerProps> = React.memo(({
     </div>
   );
 });
+
