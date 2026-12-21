@@ -29,7 +29,7 @@ export const INITIAL_AD_SETTINGS: AdSettings = {
       enabled: true,
       name: 'Top Content Leaderboard',
       nameBn: 'শীর্ষ কনটেন্ট ব্যানার',
-      size: '728x90',
+      size: '900x90',
       customCode: '',
       bannerImageUrl: env.VITE_AD_BILLBOARD_BANNER_URL || undefined,
       targetUrl: env.VITE_AD_BILLBOARD_TARGET_URL || undefined,
@@ -93,3 +93,4 @@ export const INITIAL_AD_SETTINGS: AdSettings = {
     }
   }
 };
+
