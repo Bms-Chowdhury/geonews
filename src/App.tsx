@@ -927,7 +927,7 @@ export default function App() {
           />
         ) : (
           <>
-            {/* Top Content Leaderboard 728x90 Ad Slot */}
+            {/* Top Content Leaderboard 900x90 Ad Slot */}
             <AdBanner
               slotType="top_leaderboard"
               settings={adSettings}
@@ -1384,6 +1384,7 @@ export default function App() {
     </div>
   );
 }
+
 
 
 
