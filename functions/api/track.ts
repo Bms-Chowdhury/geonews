@@ -75,6 +75,8 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
     return jsonResponse({ ok: false, error: 'Invalid JSON body.' }, 400);
   }
 
+  const SOURCES = ['google', 'bing', 'facebook', 'threads', 'instagram', 'x', 'other', 'direct'];
+  const source = SOURCES.includes(body.source) ? body.source : 'direct';
   const isHome = body.home === true;
   const slug = typeof body.slug === 'string' ? body.slug.trim().toLowerCase() : '';
   if (!isHome && !SLUG_RE.test(slug)) {
@@ -95,10 +97,20 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
   });
 
   try {
-    const { data, error } = await supabase.rpc('track_pageview', {
+    // New RPC signature records the traffic source; until the updated
+    // SQL is run, fall back to the original signature so counting
+    // never breaks.
+    let { data, error } = await supabase.rpc('track_pageview', {
       p_slug: isHome ? null : slug,
-      p_home: isHome
+      p_home: isHome,
+      p_source: source
     });
+    if (error && (error.code === 'PGRST202' || /p_source|function/i.test(error.message || ''))) {
+      ({ data, error } = await supabase.rpc('track_pageview', {
+        p_slug: isHome ? null : slug,
+        p_home: isHome
+      }));
+    }
     if (error) {
       // Most likely the one-time SQL has not been run yet
       // (PGRST202: function not found). Say so, never fake a count.
