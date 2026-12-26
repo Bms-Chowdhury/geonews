@@ -16,6 +16,35 @@ export interface DailyStat {
   total: number;
   home: number;
   articles: Record<string, number>;
+  sources: Record<string, number>;
+}
+
+/** Where this session arrived from, classified once and kept for the
+ * session so article clicks from the homepage keep the entry source. */
+function sessionSource(): string {
+  try {
+    const saved = sessionStorage.getItem('geopacts_source');
+    if (saved) return saved;
+    let source = 'direct';
+    const utm = new URLSearchParams(window.location.search).get('utm_source') || '';
+    const ref = document.referrer || '';
+    const hay = `${utm} ${ref}`.toLowerCase();
+    if (/google\./.test(hay) || utm.toLowerCase() === 'google') source = 'google';
+    else if (/bing\.com/.test(hay) || utm.toLowerCase() === 'bing') source = 'bing';
+    else if (/threads\.(net|com)/.test(hay) || utm.toLowerCase() === 'threads') source = 'threads';
+    else if (/facebook\.com|fb\.com|m\.facebook/.test(hay) || utm.toLowerCase() === 'facebook') source = 'facebook';
+    else if (/instagram\.com/.test(hay) || utm.toLowerCase() === 'instagram') source = 'instagram';
+    else if (/(twitter\.com|x\.com|t\.co)/.test(hay) || utm.toLowerCase() === 'x') source = 'x';
+    else if (ref) {
+      try {
+        source = new URL(ref).hostname === window.location.hostname ? 'direct' : 'other';
+      } catch { source = 'other'; }
+    }
+    sessionStorage.setItem('geopacts_source', source);
+    return source;
+  } catch {
+    return 'direct';
+  }
 }
 
 export type VisitorStatsMap = Record<string, DailyStat>;
@@ -45,7 +74,8 @@ export function trackPageview(slug: string | null): void {
     if (sessionStorage.getItem(dedupeKey)) return;
     sessionStorage.setItem(dedupeKey, '1');
 
-    const payload = JSON.stringify(slug ? { slug } : { home: true });
+    const source = sessionSource();
+    const payload = JSON.stringify(slug ? { slug, source } : { home: true, source });
     if (navigator.sendBeacon) {
       const blob = new Blob([payload], { type: 'application/json' });
       if (navigator.sendBeacon('/api/track', blob)) return;
@@ -83,7 +113,9 @@ export async function fetchVisitorStats(): Promise<VisitorStatsMap> {
         total: Number(raw.total) || 0,
         home: Number(raw.home) || 0,
         articles:
-          raw.articles && typeof raw.articles === 'object' ? raw.articles : {}
+          raw.articles && typeof raw.articles === 'object' ? raw.articles : {},
+        sources:
+          raw.sources && typeof raw.sources === 'object' ? raw.sources : {}
       };
     }
     return out;
