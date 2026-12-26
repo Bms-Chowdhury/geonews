@@ -2560,6 +2560,22 @@ export const NewsroomAdminModal: React.FC<NewsroomAdminModalProps> = ({
               const topArticles = Array.from(articleTotals.entries())
                 .sort((a, b) => b[1] - a[1])
                 .slice(0, 15);
+              const sourceTotals = new Map<string, number>();
+              const sourceToday = new Map<string, number>();
+              Object.entries(visitorStats).forEach(([day, d]) => {
+                Object.entries(d.sources || {}).forEach(([src, n]) => {
+                  sourceTotals.set(src, (sourceTotals.get(src) || 0) + (Number(n) || 0));
+                  if (day === rangoonDayKey(0)) sourceToday.set(src, (Number(n) || 0));
+                });
+              });
+              const sourceLabels: Record<string, string> = {
+                google: 'Google', bing: 'Bing', facebook: 'Facebook', threads: 'Threads',
+                instagram: 'Instagram', x: 'X', other: language === 'bn' ? 'অন্যান্য সাইট' : 'Other sites',
+                direct: language === 'bn' ? 'Direct / অজানা' : 'Direct / unknown'
+              };
+              const sourceRows = ['google', 'bing', 'facebook', 'threads', 'instagram', 'x', 'other', 'direct']
+                .map((src) => ({ src, today: sourceToday.get(src) || 0, total: sourceTotals.get(src) || 0 }))
+                .filter((r) => r.total > 0);
               const cards = [
                 { label: language === 'bn' ? 'আজকের ভিজিট' : 'Visits today', value: today?.total || 0 },
                 { label: language === 'bn' ? 'শেষ ৭ দিন' : 'Last 7 days', value: sumDays(7) },
@@ -2620,6 +2636,28 @@ export const NewsroomAdminModal: React.FC<NewsroomAdminModalProps> = ({
                                 ))}
                               </tbody>
                             </table>
+                          </div>
+                        )}
+                      </div>
+                      <div>
+                        <h4 className="text-xs font-bold text-slate-900 dark:text-white mb-2">
+                          {language === 'bn' ? 'কোথা থেকে আসছে (source)' : 'Where visitors come from (source)'}
+                        </h4>
+                        {sourceRows.length === 0 ? (
+                          <p className="text-xs text-slate-500">
+                            {language === 'bn' ? 'Source গোনা এখনো শুরু হয়নি — নতুন SQL চালানোর পর থেকে দেখা যাবে।' : 'Source counting has not started yet — it appears after the updated SQL is run.'}
+                          </p>
+                        ) : (
+                          <div className="space-y-1">
+                            {sourceRows.map((r) => (
+                              <div key={r.src} className="flex items-center justify-between text-xs px-3 py-2 rounded-lg bg-slate-50/60 dark:bg-slate-900/40 border border-gray-100 dark:border-slate-800">
+                                <span className="font-semibold text-slate-700 dark:text-slate-300">{sourceLabels[r.src]}</span>
+                                <span className="text-slate-500">
+                                  {language === 'bn' ? 'আজ' : 'Today'} <strong className="text-slate-900 dark:text-white">{r.today.toLocaleString()}</strong>
+                                  {' · '}{language === 'bn' ? 'মোট' : 'Total'} {r.total.toLocaleString()}
+                                </span>
+                              </div>
+                            ))}
                           </div>
                         )}
                       </div>
